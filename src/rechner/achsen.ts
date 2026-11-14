@@ -21,7 +21,12 @@ export type AchsTreffer = [number, number, number, number, number]     // linie,
 
 /** Ende der OSM-Linie einer Spur (Beispiel Knoten 132629283): ab geradeAb (Bogenlänge ab dem Anfang der Spur) ist sie gerade
  *  verlängert, weil am OSM-Knoten «knoten» kein Weg bis 45° weiterführt; wege: die befolgten OSM-Wege */
-export interface SpurEnde { geradeAb: number; knoten: number; wege: number[] }
+export interface SpurEnde { geradeAb: number; knoten: number; wege: number[]; folgt?: number; folge?: P[] }
+/** Annahme (Sichtprüfung 14.11.2026, Sandrainstrasse 625820863, Stationsstrasse 568814986; Entscheid des Nutzers «Strasse folgen»):
+ *  endet die Spur ohne Anschluss bis 45°, bleibt die Spur gerade verlängert (Mittellinie für Bord, Rand und D wie bisher); dazu liefert
+ *  SpurEnde.folge den anschliessenden Weg mit dem kleinsten Winkel bis SPUR_FOLGE_MAX_GRAD ab dem Endknoten, einen Einbahnweg (auch den
+ *  Kreisel) nur entgegen der Fahrrichtung (von dort kommen die Fahrzeuge); ihm folgen die Fahrlinien (rechnen.ts mitFolge) */
+export const SPUR_FOLGE_MAX_GRAD = 150
 /** Wegwechsel auf der Spur (Beispiel Knoten 282773328): bei ab (Bogenlänge ab dem Anfang der Spur) geht sie am OSM-Knoten
  *  «knoten» vom Weg von auf den Weg nach über; vorgabe: nach kam aus vorzug (z. B. zuführende Einbahn an einer Teilung) statt aus der
  *  kleinsten Richtungsänderung */
@@ -30,7 +35,7 @@ export interface SpurWechsel { ab: number; knoten: number; von: number; nach: nu
 export type SpurVorzug = (knoten: number, wid: number) => number | null
 
 export class OsmAchsen {
-  linien: { pts: P[]; wid: number }[] = []
+  linien: { pts: P[]; wid: number; ow: number }[] = []
   knoten = new Map<number, [number, number][]>()      // OSM-Knoten -> [linie, index]
   ids: number[][] = []
 
@@ -38,7 +43,7 @@ export class OsmAchsen {
     for (const [wid, w] of netz.W) {
       if (!w.mfz) continue
       const i = this.linien.length
-      this.linien.push({ pts: w.nds.map(n => netz.p(n)), wid })
+      this.linien.push({ pts: w.nds.map(n => netz.p(n)), wid, ow: w.ow })
       this.ids.push(w.nds)
       w.nds.forEach((n, k) => {
         if (!this.knoten.has(n)) this.knoten.set(n, [])
@@ -108,7 +113,27 @@ export class OsmAchsen {
       if (best === null) {
         const geradeAb = streckeLaenge(weg)
         weg.push(add(ende, rich, laenge))
-        return { linie: weg, ende: { geradeAb, knoten: endKnoten, wege: [...besucht].map(j => this.linien[j].wid) }, wechsel }
+        const info: SpurEnde = { geradeAb, knoten: endKnoten, wege: [...besucht].map(j => this.linien[j].wid) }
+        // SPUR_FOLGE_MAX_GRAD: anschliessender Weg ab dem Endknoten (Einbahn nur gegen die Fahrrichtung), ihm folgen die Fahrlinien
+        let f: [number, number, number, boolean] | null = null
+        for (const [j, k] of this.knoten.get(endKnoten) ?? []) {
+          if (besucht.has(j)) continue
+          const lp = this.linien[j].pts, ow = this.linien[j].ow
+          for (const vorwaertsJ of [true, false]) {
+            const seq = vorwaertsJ ? lp.slice(k) : lp.slice(0, k + 1).reverse()
+            if (seq.length < 2 || dist(seq[0], seq[1]) === 0 || (ow > 0 && vorwaertsJ) || (ow < 0 && !vorwaertsJ)) continue
+            const w = Math.acos(Math.max(-1, Math.min(1, dot(rich, einheit(sub(seq[1], seq[0]))))))
+            if (w <= SPUR_FOLGE_MAX_GRAD * Math.PI / 180 && (f === null || w < f[0])) f = [w, j, k, vorwaertsJ]
+          }
+        }
+        if (f) {
+          const [, j, k, vw] = f, lp = this.linien[j].pts
+          const start: [number, number, number] = vw ? [j, k, 0] : [j, k - 1, 1]
+          const r = vw ? sub(lp[k + 1], lp[k]) : sub(lp[k - 1], lp[k])
+          info.folgt = this.linien[j].wid
+          info.folge = this.spurMitEnde(start, r, Math.max(1, laenge - geradeAb)).linie
+        }
+        return { linie: weg, ende: info, wechsel }
       }
       wechsel.push({ ab: streckeLaenge(weg), knoten: endKnoten, von: this.linien[aktuell].wid, nach: this.linien[best[1]].wid, vorgabe: vor !== null })
       besucht.add(best[1])

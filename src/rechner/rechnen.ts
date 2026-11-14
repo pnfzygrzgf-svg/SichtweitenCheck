@@ -307,12 +307,60 @@ export function rechneKnoten(osm: OsmDaten, av: AvFlaeche[], fall: KnotenFall, k
 /** Ende der OSM-Linie eines Arms der Vortrittsstrasse (Beispiel Knoten 132629283): ab geradeAb [m ab dem Knotenpunkt] nimmt die
  *  App die Mittellinie gerade an (kein Anschlussweg bis 45°); quer: Name der Querstrasse dort, nur wenn eindeutig; kreuzung: am Ende
  *  hängen weitere befahrbare Wege */
-export interface ArmEnde { geradeAb: number; quer: string | null; kreuzung: boolean }
+export interface ArmEnde { geradeAb: number; quer: string | null; kreuzung: boolean; folgt?: { name: string; kreisel: boolean } | null; folge?: P[] | null }
 export function armEnde(netz: OsmNetz, e: SpurEnde): ArmEnde {
   const eigene = new Set(e.wege.filter(w => netz.W.has(w)).map(w => netz.w(w).name).filter(x => x))
   const andere = [...new Set((netz.an.get(e.knoten) ?? []).map(([w]) => w))].filter(w => !e.wege.includes(w) && netz.w(w).mfz)
   const namen = [...new Set(andere.map(w => netz.w(w).name).filter(x => x && !eigene.has(x)))]
-  return { geradeAb: e.geradeAb, quer: namen.length === 1 ? namen[0] : null, kreuzung: andere.length > 0 }
+  const f = e.folgt !== undefined && netz.W.has(e.folgt) ? netz.w(e.folgt) : null
+  return { geradeAb: e.geradeAb, quer: namen.length === 1 ? namen[0] : null, kreuzung: andere.length > 0, folgt: f ? { name: f.name, kreisel: f.ring } : null,
+    folge: f && e.folge && e.folge.length >= 2 ? e.folge : null }
+}
+
+/** Annahme (Sichtprüfung 14.11.2026, Entscheid «Strasse folgen»): Ausrundung der Fahrlinie, wo sie hinter dem Armende in den
+ *  anschliessenden Weg abbiegt */
+export const FOLGE_RADIUS_M = 8
+/**
+ * Fahrlinie hinter dem Ende der OSM-Linie des Arms (ende.folge, achsen.ts SPUR_FOLGE_MAX_GRAD): bis geradeAb unverändert, dann entlang des
+ * anschliessenden Wegs, seitlich so weit versetzt wie am Armende (links von ml positiv), die Ecke mit FOLGE_RADIUS_M ausgerundet
+ * (quadratische Kurve über den Schnitt der beiden Richtungen). Ohne folge unverändert (gerade verlängert wie bisher).
+ */
+export function mitFolge(linie: P[], ml: P[], ende: ArmEnde | null): P[] {
+  const folge = ende?.folge
+  if (!ende || !folge || folge.length < 2 || linie.length < 2 || ml.length < 2) return linie
+  const st = linie.map(p => lot(ml, p).s)
+  const iE = st.findIndex(s => s >= ende.geradeAb - 1e-6)
+  if (iE <= 0) return linie
+  const [[pe, te]] = punkteAufSpur(ml, [ende.geradeAb])
+  const off = (linie[iE][0] - pe[0]) * links(te)[0] + (linie[iE][1] - pe[1]) * links(te)[1]
+  const fv = versetzt(folge, off)
+  const R = Math.min(FOLGE_RADIUS_M, ende.geradeAb / 2)
+  const vorher = linie.slice(0, st.findIndex(s => s > ende.geradeAb - R - 1e-6))
+  if (vorher.length < 1) return linie
+  let acc = 0, iB = 1
+  for (; iB < fv.length && acc + dist(fv[iB - 1], fv[iB]) < R; iB++) acc += dist(fv[iB - 1], fv[iB])
+  if (iB >= fv.length) return [...vorher, ...fv]
+  const A = vorher[vorher.length - 1], B = fv[iB]
+  // Kontrollpunkt: Schnitt der Richtung am Armende (te) durch A mit der Richtung des Wegs (rückwärts) durch B, sonst die Ecke
+  const tb = einheit(sub(fv[Math.min(iB + 1, fv.length - 1)], B))
+  const den = te[0] * tb[1] - te[1] * tb[0]
+  let C: P = linie[iE]
+  if (Math.abs(den) > 1e-6) { const w = sub(B, A), u = (w[0] * tb[1] - w[1] * tb[0]) / den; if (u > 0 && u < 3 * R) C = add(A, te, u) }
+  const kurve: P[] = []
+  for (let k = 1; k < 8; k++) { const t = k / 8, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t
+    kurve.push([a * A[0] + b * C[0] + c * B[0], a * A[1] + b * C[1] + c * B[1]]) }
+  return [...vorher, ...kurve, ...fv.slice(iB)]
+}
+
+/** Schnitt der Zufahrtsachse (K bzw. Anfang) auf der geraden Linie; die Folge hinter dem Armende (mitFolge) nur, wenn der Schnitt vor
+ *  der Ausrundung liegt (eine Zufahrt fast parallel zur Vortrittsstrasse schnitte sonst den anschliessenden Weg: Schwarzenburgstrasse
+ *  568814986, Zufahrt 135171872:3:-1); sonst bleibt die Linie gerade wie bisher */
+function mitFolgeAbK(gerade: P[], ml: P[], ende: ArmEnde | null, zAchse: P[], kp: P): { linie: P[]; x: ReturnType<typeof schnittBei> } {
+  const x = schnittBei(zAchse, gerade, kp)
+  if (!ende?.folge || ml.length < 2) return { linie: gerade, x }
+  const sK = x ? x.sb : lot(gerade, kp).s
+  const sEcke = lot(gerade, punkteAufSpur(ml, [Math.max(0, ende.geradeAb - FOLGE_RADIUS_M)])[0][0]).s
+  return { linie: sK < sEcke ? mitFolge(gerade, ml, ende) : gerade, x }
 }
 /** Strassenname mit Artikel im Dativ («mit der Weissensteinstrasse»), ohne Artikel bei unbekannter Endung */
 const mitArtikel = (name: string): string =>
@@ -320,9 +368,11 @@ const mitArtikel = (name: string): string =>
   /(weg|platz|ring|rain|graben|steg|stutz|hof|markt|pfad|quai|kai|damm|rank|steig)$/i.test(name) ? `dem ${name}` : name
 /** Hinweis, wenn die nötige Sichtweite A über das Ende der OSM-Linie hinausreicht (ohne Statuswirkung) */
 export function armEndeText(a: Pick<ArmInfo, 'nr' | 'name' | 'hw' | 'himmel'>, e: ArmEnde): string {
-  const wo = !e.kreuzung ? ' (Ende der OSM-Linie)' : e.quer ? ` an der Kreuzung mit ${mitArtikel(e.quer)}` : ' an einer Kreuzung'
-  return `Arm ${armText(a)} endet nach ${Math.round(e.geradeAb)} m${wo}. Weiter weg nimmt die App die Fahrlinie gerade an; Sicht und ` +
-    'Lage von F_A dort vor Ort prüfen.'
+  const wo = e.folgt?.kreisel ? ' am Kreisel' : !e.kreuzung ? ' (Ende der OSM-Linie)' : e.quer ? ` an der Kreuzung mit ${mitArtikel(e.quer)}` : ' an einer Kreuzung'
+  const weiter = !e.folgt ? 'Weiter weg nimmt die App die Fahrlinie gerade an' : e.folgt.kreisel
+    ? 'Weiter weg folgt die Fahrlinie dem Kreisel entgegen der Fahrrichtung (Annahme: von dort kommen die Fahrzeuge)'
+    : `Weiter weg folgt die Fahrlinie ${e.folgt.name ? mitArtikel(e.folgt.name) : 'dem anschliessenden Weg'} (Annahme: von dort kommen die Fahrzeuge)`
+  return `Arm ${armText(a)} endet nach ${Math.round(e.geradeAb)} m${wo}. ${weiter}; Sicht und Lage von F_A dort vor Ort prüfen.`
 }
 
 /** Strassentyp und ungünstige Verhältnisse der vortrittsberechtigten Strasse: Eingabe, sonst Vorgabe aus OSM highway und lanes
@@ -1386,8 +1436,7 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
       if (g0) { grund.push(`${lageKurz(r)}: ${g0}`); continue }
       const h = haupt[j]
       // Achse des Gegenfahrstreifens: D_MFZ_M vom anderen Rand, Rand je Stelle
-      const au = mitVerlaengerung(amRand(h.ml, h.qs, 'rechts', () => D_MFZ_M))
-      const xu = schnittBei(zAchse, au, kp)
+      const { linie: au, x: xu } = mitFolgeAbK(mitVerlaengerung(amRand(h.ml, h.qs, 'rechts', () => D_MFZ_M)), h.ml, h.ende, zAchse, kp)
       const achseU = abBogen(au, xu ? xu.sb : lot(au, kp).s)
       const teil = sichtTeil(D, achseU, r.sMax, [...k.gebaeude, ...hv], r.massgebend)
       const u: UeberholTeil = { ...teil, lageText: `${f2(D_MFZ_M)} m vom linken Fahrbahnrand (Gegenfahrstreifen, überholendes Fahrzeug)`,
@@ -1768,16 +1817,17 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
     wert(vs.fuehrung) + (wert(vs.ab.fuehrung) - wert(vs.fuehrung)) * Math.max(0, Math.min(1, (x - vs.ab.s) / VELO_WECHSEL_M))
   const veloAbzugBei = jeStelle(f => (f === 'radstreifen' ? RADSTREIFEN_M : 0))
   // A7: mit Bord die Parallele zur Führungslinie des rechten Rands (amRand), in Lücken und ohne Bord wie bisher aus dem Randprofil
-  const faBerechnet = mitVerlaengerung(vs.ab ? amRand(ml, qs, 'links', x => D_MFZ_M + ps.abzug + veloAbzugBei(x)) :
+  const faGerade = mitVerlaengerung(vs.ab ? amRand(ml, qs, 'links', x => D_MFZ_M + ps.abzug + veloAbzugBei(x)) :
     fahrstreifenAchse(ml, qs, D_MFZ_M + ps.abzug + veloAbzug))
+  // hinter dem Armende folgt die Fahrlinie dem anschliessenden Weg (mitFolgeAbK); K wird auf der geraden Linie bestimmt (unten)
   // F_A von Hand (Korrektur, wenn die App den Rand falsch erkannt hat): die Fahrlinie läuft parallel durch das Fahrzeug. Nur der seitliche
   // Versatz zählt; ml läuft vom Knoten weg, der rechte Rand des Verkehrs zum Knoten liegt links davon (Versatz positiv = näher am Rand)
-  const handVersatz = faHand && a.zufluss && !rvGrund ? -lageAnAchse(faBerechnet, faHand.mitte).seitlich : 0
+  const handVersatz = faHand && a.zufluss && !rvGrund ? -lageAnAchse(faGerade, faHand.mitte).seitlich : 0
   const faVersetzt = Math.abs(handVersatz) >= FA_VERSATZ_MIN_M
-  const fa = faVersetzt ? versetzt(faBerechnet, handVersatz) : faBerechnet
+  const faG = faVersetzt ? versetzt(faGerade, handVersatz) : faGerade
   const randVorgabe = D_MFZ_M + ps.abzug + veloAbzug
   const abText = vs.ab ? `; ab der Teilung der Fahrbahn nach ${Math.round(vs.ab.s)} m ${VELOFUEHRUNG_TEXT[vs.ab.fuehrung]} (${vs.ab.quelle})` : ''
-  const x = schnittBei(zAchse, fa, kp)
+  const { linie: fa, x } = mitFolgeAbK(faG, ml, ende, zAchse, kp)
   let sK: number
   if (x) sK = x.sb
   else { sK = lot(fa, kp).s; herleitungR.push('Kein Schnitt der Zufahrtsachse mit der Fahrstreifenachse: K als Lot vom Knoten.') }
@@ -1833,9 +1883,8 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
     // Veloachse von Hand (Korrektur, z. B. Parkfeld oder Rand falsch erkannt): parallel versetzt, positiv weg vom rechten Rand. ml läuft vom
     // Knoten weg, der rechte Rand dieses Verkehrs liegt links von ml: weg vom Rand = nach rechts von ml = negativer Versatz
     const vVersatz = veloHand !== null && Math.abs(veloHand) >= VELO_HAND_MIN_M ? veloHand : 0
-    const va = vVersatz ? versetzt(vaBerechnet, -vVersatz) : vaBerechnet
+    const { linie: va, x: xv } = mitFolgeAbK(vVersatz ? versetzt(vaBerechnet, -vVersatz) : vaBerechnet, ml, ende, zAchse, kp)
     const randAbstandBerechnet = qs.links - versatz
-    const xv = schnittBei(zAchse, va, kp)
     const achseV = abBogen(va, xv ? xv.sb : lot(va, kp).s)
     // zulässige Höchstgeschwindigkeit: signalisiert von Hand bzw. OSM (V85, VP und fahrbares Tempo ändern die Zeile nicht)
     const vt = te && te.art !== 'signalisiert' ? tempoVorgabe : tempo
@@ -1855,9 +1904,17 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
   }
   // Beispiel Knoten 132629283: liegt der Zielpunkt bei A (Auto bzw. Velo; der Überholfall hat dasselbe A wie das Auto) auf dem
   // gerade verlängerten Stück der Mittellinie, Hinweis ohne Statuswirkung
+  // (seit 14.11.2026 entlang der Linie bis zu ihrem Punkt am Armende: die Fahrlinie kann dort in den anschliessenden Weg abbiegen)
   const ueberEnde = (linie: P[], s: number) => {
-    const bisA = abschneiden(linie, s)
-    return !!ende && linie.length >= 2 && lot(ml, bisA[bisA.length - 1]).s > ende.geradeAb + 1e-6
+    if (!ende || linie.length < 2 || ml.length < 2) return false
+    const [[pe]] = punkteAufSpur(ml, [ende.geradeAb])
+    let acc = 0, best = Infinity, sEnde = Infinity
+    for (let i = 0; i < linie.length; i++) {
+      if (i) acc += dist(linie[i - 1], linie[i])
+      const d = dist(linie[i], pe)
+      if (d < best) { best = d; sEnde = acc }
+    }
+    return s > sEnde + 1e-6
   }
   const endeHinweis = (velo: VeloErgebnis | null, autoA: number | null) =>
     ende && ((autoA !== null && ueberEnde(achse, autoA)) || (velo && ueberEnde(velo.achse, velo.A))) ? [armEndeText(a, ende)] : []
