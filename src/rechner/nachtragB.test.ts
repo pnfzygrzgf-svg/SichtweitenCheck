@@ -219,14 +219,27 @@ describe('S4: Knoten 282774166, Fahrlinie mit Vortritt von Osten (Arm 1 Schwarze
     expect(maxAbstand(bis(r.achse, r.sMax), soll().sollFahrlinie)).toBeLessThanOrEqual(0.3)
     expect(knick(jeMeter(r.achse, r.sMax)).grad).toBeLessThan(10)
   })
-  it('Kette nach BK1: K 0,02 m neben der Soll-Fahrlinie, Sichtweite 53 m (massgebend 28 m, erfüllt), letzter Sichtpunkt wieder wie im ' +
-    'letzten Commit (vorher 5,43 m näher am Knoten)', () => {
+  it('Kette nach BK1 und 3A: K 0,02 m neben der Soll-Fahrlinie, Sichtweite 53 m (massgebend 28 m, erfüllt). Seit 3A (Zufahrtsachse am ' +
+    'AV-Bord, 14.11.2026) liegt D 1,20 m neben der Parallelen zum geraden Bord der Zufahrt statt neben der Schrägen, die der Baustein von der ' +
+    'Eckausrundung zum Achsanfang zieht: D 2,73 m vom letzten Commit (vorher 0,41 m), K 4,65 m (vorher 0,13 m), letzter Sichtpunkt ' +
+    'entsprechend 4,7 m weiter', () => {
     const r = rr(), alt = ALT['282774166|vorschlag'].richtungen.find(y => y.richtung === 'links')!
     expect(abstand(r.K, soll().sollFahrlinie)).toBeLessThan(0.05)
     expect([r.massgebend, r.vorhanden, r.status]).toEqual([28, 53, 'erfuellt'])
-    expect(dist(r.sichtpunkte[r.sichtpunkte.length - 1], [2599337.94, 1198758.24])).toBeLessThan(0.05)
-    expect(dist(r.K, alt.K)).toBeCloseTo(0.13, 1)
-    expect(dist(x().e.D, ALT['282774166|vorschlag'].D)).toBeCloseTo(0.41, 1)
+    expect(dist(r.sichtpunkte[r.sichtpunkte.length - 1], [2599341.68, 1198761.04])).toBeLessThan(0.05)
+    expect(dist(r.K, alt.K)).toBeCloseTo(4.65, 1)
+    expect(dist(x().e.D, ALT['282774166|vorschlag'].D)).toBeCloseTo(2.73, 1)
+  })
+  it('3A: Zufahrtsachse 1,20 m vom geraden Bord rechts der Zufahrt (Mitte der rechten Hälfte nach dem Parkstreifenabzug), über die Mündung ' +
+    'am Achsanfang (Schräge des Bausteins bis 19,4 m) gerade zum Knoten verlängert; der linke Bord läuft dort parallel', () => {
+    const e = x().e
+    const zb = armBordVon(x(), x().r.knoten!.vorschlag!)
+    const a = zb.anker('links', 60)!
+    // Gerade des Bords ab dem Anschlusspunkt: D liegt auf ihrer Parallelen im Abstand der Fahrstreifenmitte
+    const n: P = [-a.d[1], a.d[0]], q = (p: P) => (p[0] - a.p[0]) * n[0] + (p[1] - a.p[1]) * n[1]
+    expect(Math.abs(Math.abs(q(e.Dachse)) - 1.2)).toBeLessThan(0.05)
+    expect(e.herleitung?.[0]).toMatch(/parallel zum AV-Bord rechts, 1,20 m davon .*über die Mündung \(bis 19,4 m\) gerade zum Knoten verlängert/)
+    expect(e.hinweise.some(h => h.startsWith('Rand der Zufahrt bei D ohne AV-Bord'))).toBe(false)
   })
 })
 
@@ -324,16 +337,18 @@ describe('Schwarzenburgstrasse 568814986 und Dalmazi 1021708: Kennzahlen neu geg
   })
   it('568814986, Zufahrt 135171872:3:-1: kein Statuswechsel; seit Nachtrag C D 6,20 m verschoben (vor C 3,29 m, vor S8 3,82 m: die ' +
     'Kante der Vortrittsstrasse über die Mündung läuft jetzt von Ecke zu Ecke statt über die Inselspitze in der Zufahrt), K links ' +
-    '0,26 m, rechts 1,91 m (vorher 4,65 m)', () => {
+    '0,26 m, rechts 1,91 m (vorher 4,65 m). 3A greift hier nicht: rechts mündet der Westarm, die durchgehende Strasse biegt nach Süden (linker ' +
+    'Bord mehr als 10° neben dem rechten); gerade verlängert läge D 28 m daneben', () => {
     const v = vergleich(568814986, '135171872:3:-1')
     expect(v.dD).toBeCloseTo(6.2, 1); expect(v.dK('links')).toBeCloseTo(0.26, 1); expect(v.dK('rechts')).toBeCloseTo(1.91, 1)
+    expect(v.x.e.herleitung?.[0]).not.toMatch(/gerade zum Knoten verlängert/)
     expect(v.status('links')).toEqual(['erfuellt', 'erfuellt']); expect(v.status('rechts')).toEqual(['erfuellt', 'erfuellt'])
   })
   it('1021708, Zufahrt 30119418:0:1: Gasstrasse (Arm 2) am Nordostrand: der Bord beginnt erst bei s 17,77 ohne Flanke (davor die ' +
     'Ausrundung gegen «uebrige_befestigte»); mit der Weihergasse (Arm 1) als Abzweigung dieser Seite gilt das seit BK2 als Einmündung ' +
     '(vorher «Rand unbekannt (kein Bord)»); Fahrlinie seit BK3 nirgends mehr aus OSM (vorher 32 m, nach BK2 14 m)', () => {
     const v = vergleich(1021708, '30119418:0:1')
-    expect(v.dD).toBeCloseTo(2.37, 1); expect(v.dK('rechts')).toBeCloseTo(1.47, 1)
+    expect(v.dD).toBeCloseTo(2.41, 1); expect(v.dK('rechts')).toBeCloseTo(1.53, 1)                // vor 3A 2,37 bzw. 1,47 m
     expect(v.status('rechts')).toEqual(['erfuellt', 'erfuellt']); expect(v.status('links')).toEqual(['keine_zufahrt', 'keine_zufahrt'])
     const bb = armBordVon(v.x, '8223862:5:-1'), m = bb.modell
     const e = m.abweichungen.find(a => a.seite === 'links' && a.s0 < 1)!
@@ -349,9 +364,10 @@ describe('Schwarzenburgstrasse 568814986 und Dalmazi 1021708: Kennzahlen neu geg
 
 // ───────────────────────────────────────────────────────────────────────────────────────────── Stabilität
 describe('Stabilität gegen die OSM-Linie (Plan A1/A7: dieselbe AV → dieselbe Geometrie, 2 cm in LV95)', { timeout: 120_000 }, () => {
-  // Ist nach BK1/SK1/S8 (vorher 3339261361: 1,25 bzw. 0,54 m, nach SK1 0,05 bzw. 0,13 m); 282774166 unverändert: dort hängt die Lage der Zufahrt (D, Nullpunkt) noch
-  // an der OSM-Linie – eigener Prüfpunkt
-  const KNOTEN = [[3339261361, 'links', 0.05, 0.08], [282774166, 'links', 0.97, 0.11]] as const
+  // Ist nach BK1/SK1/S8 (vorher 3339261361: 1,25 bzw. 0,54 m, nach SK1 0,05 bzw. 0,13 m). 282774166 seit 3A (Zufahrtsachse am AV-Bord,
+  // 14.11.2026) 0,01 m (vorher 0,97 bzw. 0,11 m): die Normale der OSM-Linie schnitt die Schräge, die der Baustein von der Eckausrundung zum
+  // Achsanfang zieht; jetzt gerade Verlängerung des Bords
+  const KNOTEN = [[3339261361, 'links', 0.05, 0.08, [true, true]], [282774166, 'links', 0.01, 0.01, [false, false]]] as const
   const kn = (id: number) => fall(id).r.knoten!.p
   const drehen = (id: number, grad: number) => (p: P): P => {
     const c = kn(id), w = grad * Math.PI / 180, dx = p[0] - c[0], dy = p[1] - c[1]
@@ -368,14 +384,15 @@ describe('Stabilität gegen die OSM-Linie (Plan A1/A7: dieselbe AV → dieselbe 
     const o = fall(id).e, v = variante(id, i).e, ro = richtung(o, r), rv = richtung(v, r)
     return { K: dist(ro.K, rv.K), D: dist(o.D, v.D), fahrlinie: maxAbstand(bis(rv.achse, ro.sMax), ro.achse) }
   }
-  for (const [id, r, kVersatz, kDrehung] of KNOTEN) {
+  for (const [id, r, kVersatz, kDrehung, offen] of KNOTEN) {
     it(`Ist ${id}: K verschiebt sich um ${kVersatz.toFixed(2)} m (0,50 m Versatz) bzw. ${kDrehung.toFixed(2)} m (1° Drehung)`, () => {
       const a = abweichung(id, r, 0), b = abweichung(id, r, 1)
       expect(a.K).toBeCloseTo(kVersatz, 1); expect(b.K).toBeCloseTo(kDrehung, 1)
       zeige(`Stabilität ${id}`, { versatz: a, drehung: b })
     })
+    // offen: Soll noch nicht erreicht (it.fails); 282774166 seit 3A erreicht
     for (const i of [0, 1])
-      it.fails(`Soll ${id}, ${varianten(id)[i][0]}: Fahrlinie (bis zum letzten Sichtpunkt), D und K höchstens 2 cm verschoben`, () => {
+      (offen[i] ? it.fails : it)(`Soll ${id}, ${varianten(id)[i][0]}: Fahrlinie (bis zum letzten Sichtpunkt), D und K höchstens 2 cm verschoben`, () => {
         const a = abweichung(id, r, i)
         expect(a.K).toBeLessThanOrEqual(0.02); expect(a.D).toBeLessThanOrEqual(0.02); expect(a.fahrlinie).toBeLessThanOrEqual(0.02)
       })

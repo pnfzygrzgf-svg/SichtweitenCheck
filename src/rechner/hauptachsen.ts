@@ -358,6 +358,52 @@ export function amRand(mittellinie: P[], qs: Querschnitt, seite: Seite, abstand:
   })
 }
 
+/** Annahme (3A, 14.11.2026): die Achse wird über die Mündung am Achsanfang nur gerade verlängert, wenn der linke Bord dort höchstens so viel
+ *  von der Richtung des rechten Bords nach der Mündung abweicht (die Strasse läuft gerade weiter) */
+export const ZUF_PARALLEL_GRAD = 10
+/** Länge, über die die Richtung des rechten Bords nach der Mündung bestimmt wird */
+const ZUF_RICHTUNG_M = 5
+
+/** Achse des Zufahrtsstreifens am AV-Bord (3A): Linie und Station, bis zu der die Achse über die Mündung am Achsanfang gerade verlängert ist
+ *  (0: nicht verlängert, wie amRand) */
+export interface ZufahrtAmBord { linie: P[]; verlaengerungBis: number }
+
+/** Ende der Einmündung am Achsanfang einer Seite (Abweichung «einmuendung» ohne Anschlusspunkt davor, Führung als Verlängerung des
+ *  Bausteins verbunden), Station ab dem Knoten; 0 ohne */
+function muendungAmAnfang(bord: ArmBord, seite: Seite): number {
+  const k0 = bord.knotenStation
+  return Math.max(0, ...bord.modell.abweichungen.filter(a => a.seite === seite && a.art === 'einmuendung' && a.von === null && a.verbunden &&
+    a.s0 <= k0 + 1).map(a => a.s1 - k0))
+}
+
+/**
+ * Achse des Zufahrtsstreifens am AV-Bord (3A, 14.11.2026): wie amRand (Parallele zur Führungslinie rechts, Seite links von u, in Lücken aus
+ * dem Randprofil). Über die Einmündung am Achsanfang zieht der Baustein die Führung rechts als Verlängerung schräg zum Achsanfang; diese
+ * Schräge ist kein Bord. Läuft die Strasse dort gerade weiter (linker Bord zwischen seiner eigenen Mündung und dem Ende der rechten höchstens
+ * ZUF_PARALLEL_GRAD neben der Richtung des rechten Bords danach), beginnt die Achse am ersten Bordpunkt nach der Mündung und der Aufrufer
+ * verlängert sie gerade zum Knoten (mitVerlaengerung). Biegt die Strasse (durchgehende Strasse in der Kurve), bleibt sie wie amRand.
+ * Beispiel 282774166 (Zufahrt 52985434): der Bord rechts biegt rund 20 m vor dem Knoten in die Eckausrundung; vorher schnitt die Normale der
+ * OSM-Linie die Schräge, und D wanderte mit 0,5 m OSM-Versatz um 0,68 m. Gegenbeispiel 568814986 (Zufahrt 135171872): rechts mündet der
+ * Westarm, die Strasse biegt nach Süden; gerade verlängert läge D 28 m daneben.
+ */
+export function zufahrtAmBord(mittellinie: P[], qs: Querschnitt, abstand: number): ZufahrtAmBord {
+  const entlang = amRand(mittellinie, qs, 'links', () => abstand)
+  const bord = qs.bord && qs.bordSeiten?.links ? qs.bord : null
+  const bis = bord ? muendungAmAnfang(bord, 'links') : 0
+  if (!bord || bis <= 0) return { linie: entlang, verlaengerungBis: 0 }
+  const f0 = bord.fuehrung('links', bis), f1 = bord.fuehrung('links', bis + ZUF_RICHTUNG_M)
+  if (!f0 || !f1) return { linie: entlang, verlaengerungBis: 0 }
+  const d = einheit(sub(f1.p, f0.p)), cosMax = Math.cos(ZUF_PARALLEL_GRAD * Math.PI / 180)
+  for (let s = Math.ceil(muendungAmAnfang(bord, 'rechts')); s < bis; s++) {
+    const l = qs.bordSeiten?.rechts ? bord.fuehrung('rechts', s) : null
+    if (l && l.d[0] * d[0] + l.d[1] * d[1] < cosMax) return { linie: entlang, verlaengerungBis: 0 }
+  }
+  // amRand liefert je 1 m ab s 0 bis L (der letzte Punkt bei L); mindestens zwei Punkte bleiben
+  const L = streckeLaenge(mittellinie)
+  const rest = entlang.filter((_, i) => Math.min(i, L) >= bis - 1e-9)
+  return rest.length >= 2 ? { linie: rest, verlaengerungBis: bis } : { linie: entlang, verlaengerungBis: 0 }
+}
+
 /** Meter (je 1 m) von von bis bis, an denen die Linie amRand der Seite ohne AV-Bord liegt (Lücke bzw. ganze Seite «aus OSM geschätzt»);
  *  0 ohne Bord am Arm (dann rechnet der Arm durchgehend wie bisher) */
 export function randOhneBord(qs: Querschnitt, seite: Seite, von: number, bis: number): number {

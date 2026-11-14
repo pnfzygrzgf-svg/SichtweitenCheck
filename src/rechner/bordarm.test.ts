@@ -164,7 +164,8 @@ describe('A7: dieselbe AV mit schiefer bzw. versetzter OSM-Linie → derselbe Ra
     nahe(richtung(a, 'links').K, 1.25, -1.5)
     for (const p of a.zufahrtAchse) expect(Math.abs(rel(p)[0] - 1.25)).toBeLessThan(TOL)
     expect(a.zufahrtLageQuelle).toBe('Achse des Zufahrtsstreifens parallel zum AV-Bord rechts, 1,25 m davon (Fahrbahn 5,0 m senkrecht zum ' +
-      'Bord im Median, 16 Querschnitte, Mitte der rechten Hälfte; am Nullpunkt 1,25 m rechts der OSM-Achse)')
+      'Bord im Median, 16 Querschnitte, Mitte der rechten Hälfte; über die Mündung (bis 3,0 m) gerade zum Knoten verlängert; am Nullpunkt ' +
+      '1,25 m rechts der OSM-Achse)')                                   // 3A: Mündung = halbe Fahrbahn der Vortrittsstrasse
     expect(richtung(a, 'rechts').lageQuelle).toContain('AV-Bord (Fahrbahn 6,0 m senkrecht zum Bord')
     expect(a.bBezug?.quelle).toContain('aus dem AV-Bord')
     expect(a.einbiegewinkel).toBeCloseTo(90, 6)

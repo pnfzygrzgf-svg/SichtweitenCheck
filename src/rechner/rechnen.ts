@@ -89,6 +89,7 @@ import { parkStreifen, sondenRechts, parkStreifenText, KEIN_PARKSTREIFEN, PARK_S
   type ParkStreifen } from './hauptachsen'
 import { armMittellinieMitEnde, muendungGeglaettet, querschnitt, fahrstreifenAchse, versetzt, versetztVariabel, mitVerlaengerung, schnittBei, lot,
   abBogen, randLinksBei, randRechtsBei, D_MFZ_M, VERLAENGERUNG_M, SEHNE_OFFEN_ANTEIL, amRand, fahrbahnMitte, fahrbahnBreite, randOhneBord,
+  zufahrtAmBord, type ZufahrtAmBord,
   type Querschnitt, type ArmLinie } from './hauptachsen'
 import { armBord, abzweigungenAm, durchgehendeAchse, randDurchKnoten, ABZWEIG_GERADEAUS_GRAD, BORD_RICHTUNG_M, RAND_ANKER_BIS_M, type ArmBord }
   from './bordarm'
@@ -145,6 +146,9 @@ export const RV_VORAUSSETZUNG_TEXT = 'Ob hier Rechtsvortritt richtig ist, prüft
 const ZUF_VON_M = 4
 const ZUF_BIS_M = 34
 const ZUF_SCHRITT_M = 2
+/** Annahme (3A, 14.11.2026): Zufahrt mit AV-Bord nur rechts (aus Sicht des wartenden Fahrzeugs), linker Rand bzw. Breite unbekannt:
+ *  Fahrzeugmitte so weit vom rechten Bord (bzw. vom Parkstreifen) */
+export const ZUF_RAND_ANNAHME_M = 1.5
 /** nächstliegender Rand: so weit entlang der Arme gezeichnet */
 const RAND_LAENGE_M = 60
 /** Veloachse von Hand: Versatz ab diesem Wert zählt (darunter Ziehungenauigkeit) */
@@ -806,6 +810,9 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // A7: Querschnitt der Zufahrt mit AV-Bord und Abstand der Achse von der Führungslinie rechts (null: Achse wie bisher)
   let zQs: Querschnitt | null = null
   let zBordAbstand: number | null = null
+  // 3A: Ergebnis zufahrtAmBord (Text: Achse über die Mündung am Achsanfang gerade verlängert)
+  let zAm: ZufahrtAmBord | null = null
+  const verlText = () => (zAm?.verlaengerungBis ? `; über die Mündung (bis ${f1(zAm.verlaengerungBis)} m) gerade zum Knoten verlängert` : '')
   if (g) {
     // Grundstückzufahrt: Achse = Linie der Zufahrt (Mitte, einspurig angenommen), ohne Parkstreifen
     zLage = 0
@@ -836,8 +843,8 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
     const c = b / (l.quer - r.quer)
     return [l.quer * c, -r.quer * c]
   })
-  const zMitBord = !!zQs?.bordSeiten?.links && bordSehnen.filter(x => x).length >= SEHNE_MIN_PUNKTE &&
-    ab.filter(s => zBord!.fuehrung('links', s)).length >= SEHNE_MIN_PUNKTE
+  const fuehrungRechts = !!zQs?.bordSeiten?.links && ab.filter(s => zBord!.fuehrung('links', s)).length >= SEHNE_MIN_PUNKTE
+  const zMitBord = fuehrungRechts && bordSehnen.filter(x => x).length >= SEHNE_MIN_PUNKTE
   const sehnenRoh = ref.map(([q, r], i) => (zMitBord ? bordSehnen[i] : fahrbahn.sehne(q, r)))
   // Sehnen an der Suchgrenze zählen nicht (wie querschnitt, randProfil); an mehr als SEHNE_OFFEN_ANTEIL der Stellen (Platz,
   // Kreuzungsfläche neben der Zufahrt): kein AV-Querschnitt, Lage aus OSM (Beispiel Hubelmattstrasse/Loryplatz)
@@ -845,7 +852,13 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   const gemessen = sehnenRoh.filter(sh => sh).length
   const zOffen = gemessen > 0 && offen > SEHNE_OFFEN_ANTEIL * gemessen
   const sehnen = sehnenRoh.map(sh => (sh && Math.max(sh[0], sh[1]) < SEHNE_HALB - 0.5 ? sh : null))
-  if (zOffen) hinweise.push(`Neben der Zufahrt liegt nach der AV eine weite Fahrbahnfläche (an ${offen} von ${gemessen} Querschnittstellen ` +
+  // 3A: Führungslinie rechts vorhanden, aber keine Breite, weder aus dem Bord noch aus der AV-Fläche (weite Fläche bzw. zu wenige Sehnen):
+  // Fahrzeugmitte ZUF_RAND_ANNAHME_M vom rechten Bord bzw. Parkstreifen. Mit Breite aus der AV-Fläche (linker Rand ohne Bord) bleibt die
+  // Fahrstreifenmitte daraus (Beispiel Turnierstrasse 255605324: 1,50 m vom Bord legten D 35 m daneben). Ohne Breite gibt es auch kein fs
+  // (gleiche Sehnen): der Velogegenverkehr steht dann wie bisher auf dieser Achse
+  const fsFlaeche = zOffen || zMitBord ? null : fahrstreifenmitte(ref, art, fahrbahn, null, 0)
+  const zNurRechts = fuehrungRechts && !zMitBord && !fsFlaeche
+  if (zOffen && !zNurRechts) hinweise.push(`Neben der Zufahrt liegt nach der AV eine weite Fahrbahnfläche (an ${offen} von ${gemessen} Querschnittstellen ` +
     `kein Fahrbahnrand innert ${String(SEHNE_HALB).replace(".", ",")} m, z. B. Platz oder Kreuzungsfläche): Lage der Zufahrtsachse aus OSM statt aus der AV; ` +
     'Lage von D vor Ort prüfen.')
   // Parkstreifen rechts bzw. links auf der Zufahrt: Prüfpunkte PARK_SONDE_M innerhalb der Ränder (je Sehne); als Abzug an
@@ -853,10 +866,13 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   const sondenR: P[] = [], sondenL: P[] = []
   ref.forEach(([q, r], i) => {
     const sh = sehnen[i]
+    const bl = zMitBord || zNurRechts ? zBord!.rand('links', ab[i]) : null, br = zMitBord ? zBord!.rand('rechts', ab[i]) : null
+    // 3A: nur rechter Bord: Prüfpunkte rechts am gemessenen Rand, auch ohne Sehne
+    if (zNurRechts && bl) sondenR.push(add(bl.p, bl.innen, PARK_SONDE_M))
     if (!sh) return
-    const bl = zMitBord ? zBord!.rand('links', ab[i]) : null, br = zMitBord ? zBord!.rand('rechts', ab[i]) : null
     if (bl && br) { sondenR.push(add(bl.p, bl.innen, PARK_SONDE_M)); sondenL.push(add(br.p, br.innen, PARK_SONDE_M)); return }
-    sondenR.push(add(q, r, sh[0] - PARK_SONDE_M)); sondenL.push(add(q, r, -(sh[1] - PARK_SONDE_M)))
+    if (!zNurRechts) sondenR.push(add(q, r, sh[0] - PARK_SONDE_M))
+    sondenL.push(add(q, r, -(sh[1] - PARK_SONDE_M)))
   })
   const zParkR = parkStreifen(sondenR, park), zParkL = parkStreifen(sondenL, park)
   const zAbzug: AbzugQuelle | null = zParkR.abzug || zParkL.abzug ?
@@ -865,7 +881,21 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   const fs = zOffen ? null : fahrstreifenmitte(ref, art, zMitBord ? { sehne: (q: P) => bordSehne.get(q) ?? null } : fahrbahn, zAbzug, 0)
   // Ränder je Stelle (Ausreisser verworfen, geglättet); zu wenige gültige Stellen: feste Lage aus dem Median wie bisher
   const rp = fs && !zMitBord ? randProfil(ab.slice(0, ref.length), sehnen) : null
-  if (fs) {
+  if (zNurRechts) {
+    // 3A: Parallele zur Führungslinie rechts, Fahrzeugmitte ZUF_RAND_ANNAHME_M vom Bord bzw. vom Parkstreifen (Prüfpunkte am Bord)
+    for (const id of zParkR.abzug ? zParkR.ids ?? [] : []) parkEinfluss.push({ id, grund: 'Parkstreifenabzug der Zufahrt / Lage von Achse und Beobachtungspunkt' })
+    const abstandR = zParkR.abzug + ZUF_RAND_ANNAHME_M
+    zBordAbstand = abstandR
+    zLage = LAGE_ERSATZ
+    const pz = zParkR.abzug ? `; ${parkStreifenText(zParkR)}` : ''
+    zText = l => `Achse des Zufahrtsstreifens parallel zum AV-Bord rechts, ${f2(abstandR)} m davon (linker Rand der Zufahrt nicht in der AV: ` +
+      `Fahrzeugmitte ${f2(ZUF_RAND_ANNAHME_M)} m vom ${zParkR.abzug ? 'Parkstreifen' : 'Bord'} angenommen${verlText()}; am Nullpunkt ${seiteOsm(l)}${pz})`
+    zQuelle = zText(zLage)
+    an.wartend.push('Die amtliche Vermessung zeigt den linken Rand der Zufahrt nicht: das wartende Fahrzeug steht mit der ' +
+      `Mitte ${f2(ZUF_RAND_ANNAHME_M)} m vom rechten ${zParkR.abzug ? 'Parkstreifen' : 'Bord'} (Annahme).`)
+    if (zParkR.abzug) an.wartend.push(`Parkfelder entlang der Zufahrt: ${f2(park.streifenBreiteM)} m abgezogen, Achse, D und F_B ` +
+      'entsprechend verschoben.')
+  } else if (fs) {
     for (const id of [...(fs.abzugParkR ? zParkR.ids ?? [] : []), ...(fs.abzugParkL ? zParkL.ids ?? [] : [])])
       parkEinfluss.push({ id, grund: 'Parkstreifenabzug der Zufahrt / Lage von Achse und Beobachtungspunkt' })
     zLage = fs.lage
@@ -876,7 +906,7 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
       // A7: Parallele zur Führungslinie rechts im Abstand der Fahrstreifenmitte (senkrecht zum Bord)
       zBordAbstand = fs.vomRand
       zText = l => `Achse des Zufahrtsstreifens parallel zum AV-Bord rechts, ${f2(fs.vomRand)} m davon (Fahrbahn ${f1(fs.breite)} m senkrecht ` +
-        `zum Bord im Median, ${fs.nSehnen} Querschnitte, ${mitteText}; am Nullpunkt ${seiteOsm(l)}${pz.length ? `; ${pz.join('; ')}` : ''})`
+        `zum Bord im Median, ${fs.nSehnen} Querschnitte, ${mitteText}${verlText()}; am Nullpunkt ${seiteOsm(l)}${pz.length ? `; ${pz.join('; ')}` : ''})`
       zQuelle = zText(zLage)
     } else if (rp) {
       // Mündung (Knoten bis zur ersten stetigen Stelle): Abstand zum rechten AV-Rand konstant (lageMuendung)
@@ -926,14 +956,16 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
         `Achse des Radwegs ohne OSM-Linie, ${f2(RADWEG_BREITE_M)} m breit direkt am Fahrbahnrand angenommen`
       const vgText = lageText
       zText = l => `Achse des Velogegenverkehrs auf der Zufahrt: ${vgText}, aus Sicht des Autoverkehrs am linken Fahrbahnrand (` +
-        (zBordAbstand !== null ? `parallel zum AV-Bord, Fahrbahn ${f1(fs.breite)} m senkrecht zum Bord im Median, ${fs.nSehnen} Querschnitte; ` +
-        `am Nullpunkt ${seiteOsm(l)})` :
+        (zBordAbstand !== null ? `parallel zum AV-Bord, Fahrbahn ${f1(fs.breite)} m senkrecht zum Bord im Median, ${fs.nSehnen} Querschnitte` +
+        `${verlText()}; am Nullpunkt ${seiteOsm(l)})` :
         zProfil ? `AV-Querschnitte der Zufahrt je Stelle, Fahrbahn ${f1(fs.breite)} m im Median, ${rp!.n} Sehnen; Lage folgt der Fahrbahn, ` +
         `am Nullpunkt ${seiteOsm(l)})` : `AV-Querschnitt der Zufahrt, Fahrbahn ${f1(fs.breite)} m, ${fs.nSehnen} Sehnen)`)
       zQuelle = zText(zLage)
     } else {
       lageText = 'ohne AV-Querschnitt: auf der Achse des Zufahrtsstreifens angenommen'
       zQuelle += '; Velogegenverkehr ohne AV-Querschnitt auf dieser Achse angenommen'
+      const zt = zText
+      if (zt) zText = l => `${zt(l)}; Velogegenverkehr ohne AV-Querschnitt auf dieser Achse angenommen`
     }
     zufahrtVelo = { quelle: zVeloGegen, fuehrung, fuehrungQuelle: fQuelle, lageText }
     // Velo gegen die Einbahn in den Annahmen nur hier, in einem Satz
@@ -949,7 +981,9 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // A7: mit Bord die Parallele zur Führungslinie rechts (aus Sicht des wartenden Fahrzeugs) im Abstand zBordAbstand, in Lücken des Bords
   // aus dem Randprofil (amRand); sonst wie bisher die OSM-Linie mit der Lage je Stelle bzw. fester Lage
   const zAbstand = zBordAbstand
-  const zAchseBerechnet = mitVerlaengerung(zAbstand !== null && zQs ? amRand(zMl, zQs, 'links', () => zAbstand) :
+  // 3A: am Bord (zufahrtAmBord), über die Mündung am Achsanfang gerade verlängert statt entlang der Schrägen des Bausteins
+  zAm = zAbstand !== null && zQs ? zufahrtAmBord(zMl, zQs, zAbstand) : null
+  const zAchseBerechnet = mitVerlaengerung(zAm ? zAm.linie :
     zProf ? versetztVariabel(zMl, s => profilBei(zProf.s, zProf.lage, s)) : versetzt(zMl, zLage))
   // F_B seitlich von Hand (Korrektur, wenn die App die Fahrlinie falsch legt, z. B. wegen einer Sperrfläche): die ganze Zufahrtsachse wandert
   // parallel, D, K und der Nullpunkt folgen, B bleibt. Die Achse läuft vom Knoten weg: links der fahrenden Person liegt rechts von ihr
@@ -977,7 +1011,9 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
     if (qs.bord && randOhneBord(qs, randTeile[j].seite, Math.round(lot(ml, beob.rand).s), Math.round(lot(ml, beob.rand).s)) > 0)
       hinweise.push(`Rand der Vortrittsstrasse (${armText(haupt[j].arm)}) an der Zufahrt ohne AV-Bord (Rand unbekannt): Nullpunkt aus OSM geschätzt.`)
   }
-  if (zAbstand !== null && zQs && randOhneBord(zQs, 'links', Math.round(lot(zMl, beob.Dachse).s), Math.round(lot(zMl, beob.Dachse).s)) > 0)
+  // 3A: D vor dem ersten Bordpunkt nach der Mündung liegt auf der geraden Verlängerung (AV), nicht in einer Lücke
+  if (zAm && zQs && lot(zMl, beob.Dachse).s >= zAm.verlaengerungBis - 0.5 &&
+    randOhneBord(zQs, 'links', Math.round(lot(zMl, beob.Dachse).s), Math.round(lot(zMl, beob.Dachse).s)) > 0)
     hinweise.push('Rand der Zufahrt bei D ohne AV-Bord (Rand unbekannt): Achse des Zufahrtsstreifens dort aus OSM geschätzt.')
   // Trottoir zwischen Zufahrt und Vortrittsstrasse (AV): F_B wartet vor dem Trottoir, ausser es ist frei von Hindernissen
   const tr = trottoirAnZufahrt(zAchse, beob.sRand, p => k.trottoir.art(p) !== null)
