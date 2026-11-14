@@ -364,9 +364,52 @@ export const ZUF_PARALLEL_GRAD = 10
 /** Länge, über die die Richtung des rechten Bords nach der Mündung bestimmt wird */
 const ZUF_RICHTUNG_M = 5
 
+/** Annahme (Bildprüfung 14.11.2026): Am Achsanfang folgt die Parallele zum Bord der Eckausrundung in die Vortrittsstrasse; die Achse läuft
+ *  erst dort gerade weiter, wo ihre Richtung über ZUF_LOKAL_M höchstens so viel von der Richtung danach (ZUF_REFERENZ_M) abweicht */
+export const ZUF_GERADE_GRAD = 3
+/** längste Ausrundung am Achsanfang, die gerade weitergeführt wird (weiter weg biegt die Zufahrt selbst) */
+export const ZUF_AUSRUNDUNG_MAX_M = 15
+const ZUF_LOKAL_M = 3, ZUF_REFERENZ_M = 10
+
 /** Achse des Zufahrtsstreifens am AV-Bord (3A): Linie und Station, bis zu der die Achse über die Mündung am Achsanfang gerade verlängert ist
- *  (0: nicht verlängert, wie amRand) */
-export interface ZufahrtAmBord { linie: P[]; verlaengerungBis: number }
+ *  (0: nicht verlängert, wie amRand); geradeAb: Station ab dem Knoten, ab der sie nach der Ausrundung gerade läuft (0: keine Ausrundung) */
+export interface ZufahrtAmBord { linie: P[]; verlaengerungBis: number; geradeAb: number }
+
+/** Richtung der Linie zwischen den Bogenlängen s0 und s1 */
+function richtungZwischen(linie: P[], s0: number, s1: number): P | null {
+  const q = punkteAufSpur(linie, [s0, s1])
+  if (q.length < 2 || dist(q[0][0], q[1][0]) < 1e-6) return null
+  return einheit(sub(q[1][0], q[0][0]))
+}
+
+/** Bogenlänge ab dem Anfang der Linie, ab der sie gerade weiterläuft (Richtung über ZUF_LOKAL_M höchstens ZUF_GERADE_GRAD neben der über
+ *  die ZUF_REFERENZ_M danach); 0, wenn sie am Anfang schon gerade ist oder innert ZUF_AUSRUNDUNG_MAX_M nirgends */
+export function geradeAbAnfang(linie: P[]): number {
+  const L = streckeLaenge(linie), cosMax = Math.cos(ZUF_GERADE_GRAD * Math.PI / 180)
+  for (let s = 0; s <= ZUF_AUSRUNDUNG_MAX_M && s + ZUF_LOKAL_M + ZUF_REFERENZ_M <= L; s++) {
+    const lok = richtungZwischen(linie, s, s + ZUF_LOKAL_M), ref = richtungZwischen(linie, s + ZUF_LOKAL_M, s + ZUF_LOKAL_M + ZUF_REFERENZ_M)
+    if (!lok || !ref) return 0
+    if (lok[0] * ref[0] + lok[1] * ref[1] >= cosMax) return s
+  }
+  return 0
+}
+
+/** Ausrundung am Achsanfang (Bildprüfung 14.11.2026): die Achse beginnt dort, wo sie gerade weiterläuft; der Aufrufer verlängert sie von
+ *  dort gerade zum Knoten (mitVerlaengerung). Beispiele: 7209686 (Zufahrt 5089952) zielte die Verlängerung 37° neben die Zufahrt, K rechts
+ *  6,4 m neben 0.9.9; 2860577444 (Zufahrt 25674702) 14°, die Achse schnitt die Fahrlinie von rechts nicht, K rechts 12,2 m daneben.
+ *  Nur wenn der gerade Teil höchstens ZUF_PARALLEL_GRAD neben der Richtung der Mittellinie (OSM) auf denselben Stationen liegt (nur die
+ *  Richtung, nicht die Lage): an der Rosenbühlgasse 2960338314 (Zufahrt 561808255) weitet sich die Gasse trichterförmig, der gerade Bordteil
+ *  dahinter liegt 16° schräg zur Gasse, D läge am Gegenrand. Der andere Bord taugt dafür nicht: neben einer Insel (2860577444) liegt er 17°
+ *  schräg */
+function ohneAusrundung(z: { linie: P[]; verlaengerungBis: number }, mittellinie: P[]): ZufahrtAmBord {
+  const g = geradeAbAnfang(z.linie)
+  if (g <= 0) return { ...z, geradeAb: 0 }
+  const s0 = z.verlaengerungBis + g
+  const dz = richtungZwischen(z.linie, g, g + ZUF_REFERENZ_M), dm = richtungZwischen(mittellinie, s0, s0 + ZUF_REFERENZ_M)
+  if (!dz || !dm || dz[0] * dm[0] + dz[1] * dm[1] < Math.cos(ZUF_PARALLEL_GRAD * Math.PI / 180)) return { ...z, geradeAb: 0 }
+  const linie = abBogen(z.linie, g)
+  return linie.length >= 2 ? { linie, verlaengerungBis: z.verlaengerungBis, geradeAb: s0 } : { ...z, geradeAb: 0 }
+}
 
 /** Ende der Einmündung am Achsanfang einer Seite (Abweichung «einmuendung» ohne Anschlusspunkt davor, Führung als Verlängerung des
  *  Bausteins verbunden), Station ab dem Knoten; 0 ohne */
@@ -390,18 +433,18 @@ export function zufahrtAmBord(mittellinie: P[], qs: Querschnitt, abstand: number
   const entlang = amRand(mittellinie, qs, 'links', () => abstand)
   const bord = qs.bord && qs.bordSeiten?.links ? qs.bord : null
   const bis = bord ? muendungAmAnfang(bord, 'links') : 0
-  if (!bord || bis <= 0) return { linie: entlang, verlaengerungBis: 0 }
+  if (!bord || bis <= 0) return ohneAusrundung({ linie: entlang, verlaengerungBis: 0 }, mittellinie)
   const f0 = bord.fuehrung('links', bis), f1 = bord.fuehrung('links', bis + ZUF_RICHTUNG_M)
-  if (!f0 || !f1) return { linie: entlang, verlaengerungBis: 0 }
+  if (!f0 || !f1) return ohneAusrundung({ linie: entlang, verlaengerungBis: 0 }, mittellinie)
   const d = einheit(sub(f1.p, f0.p)), cosMax = Math.cos(ZUF_PARALLEL_GRAD * Math.PI / 180)
   for (let s = Math.ceil(muendungAmAnfang(bord, 'rechts')); s < bis; s++) {
     const l = qs.bordSeiten?.rechts ? bord.fuehrung('rechts', s) : null
-    if (l && l.d[0] * d[0] + l.d[1] * d[1] < cosMax) return { linie: entlang, verlaengerungBis: 0 }
+    if (l && l.d[0] * d[0] + l.d[1] * d[1] < cosMax) return ohneAusrundung({ linie: entlang, verlaengerungBis: 0 }, mittellinie)
   }
   // amRand liefert je 1 m ab s 0 bis L (der letzte Punkt bei L); mindestens zwei Punkte bleiben
   const L = streckeLaenge(mittellinie)
   const rest = entlang.filter((_, i) => Math.min(i, L) >= bis - 1e-9)
-  return rest.length >= 2 ? { linie: rest, verlaengerungBis: bis } : { linie: entlang, verlaengerungBis: 0 }
+  return ohneAusrundung(rest.length >= 2 ? { linie: rest, verlaengerungBis: bis } : { linie: entlang, verlaengerungBis: 0 }, mittellinie)
 }
 
 /** Meter (je 1 m) von von bis bis, an denen die Linie amRand der Seite ohne AV-Bord liegt (Lücke bzw. ganze Seite «aus OSM geschätzt»);

@@ -812,7 +812,9 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   let zBordAbstand: number | null = null
   // 3A: Ergebnis zufahrtAmBord (Text: Achse über die Mündung am Achsanfang gerade verlängert)
   let zAm: ZufahrtAmBord | null = null
-  const verlText = () => (zAm?.verlaengerungBis ? `; über die Mündung (bis ${f1(zAm.verlaengerungBis)} m) gerade zum Knoten verlängert` : '')
+  const verlText = () => (zAm?.geradeAb ? `; ${zAm.verlaengerungBis ? `über die Mündung (bis ${f1(zAm.verlaengerungBis)} m) und ` : ''}` +
+    `über die Ausrundung des Bords (bis ${f1(zAm.geradeAb)} m) gerade zum Knoten verlängert`
+    : zAm?.verlaengerungBis ? `; über die Mündung (bis ${f1(zAm.verlaengerungBis)} m) gerade zum Knoten verlängert` : '')
   if (g) {
     // Grundstückzufahrt: Achse = Linie der Zufahrt (Mitte, einspurig angenommen), ohne Parkstreifen
     zLage = 0
