@@ -15,7 +15,7 @@ import type { OsmDaten, OsmWeg } from '../daten/osm'
 import type { AvFlaeche } from '../daten/av'
 import type { Hindernis } from './hindernisse'
 import { rechneKnoten } from './rechnen'
-import { tab3Spalte, veloSichtweite, tab2Spalte, trottoirSichtweite, TAB3, TAB2, istRadweg, veloVorgabe } from './velo'
+import { tab3Spalte, veloSichtweite, tab2Spalte, trottoirSichtweite, TAB3, TAB2, istRadweg, veloVorgabe, radwegNeben } from './velo'
 import { veloTeile, veloLage, VELO_LAENGE_M, VELO_BREITE_M } from './fahrzeug'
 import { KEINE_ALLE_EINGABEN, type Eingaben, type Ergebnis, type KnotenFall } from './typen'
 import { neigungMessung } from './neigung'
@@ -224,6 +224,19 @@ describe('E3b: Radweg (Ziffer 12, Abb. 2)', () => {
     const e = rechne(osm({}, [kurz]), [fahrbahn])
     nahe(e.D, 0.75, -6)
     expect(e.hinweise.join(' ')).toContain('reicht nicht bis an die Zufahrt')
+  })
+  it('S9 (Knoten 3035727665): ein Radweg nur 28–51 m vom Knoten (reicht nicht bis RADWEG_BIS_KNOTEN_M an den Knoten) gilt nicht für die ' +
+    'Veloachse: Mischverkehr aus den Tags; reicht er bis 16 m an den Knoten, gilt er', () => {
+    const fern = weg(50, [[51, -51, -4.5], [52, -28, -4.5]], { highway: 'cycleway' })
+    expect(seite(rechne(osm({}, [fern]), [fahrbahn]), 'links').veloFuehrung).toBe('misch')
+    const bis16 = weg(50, [[51, -51, -4.5], [52, -16, -4.5]], { highway: 'cycleway' })
+    expect(seite(rechne(osm({}, [bis16]), [fahrbahn]), 'links').veloFuehrung).toBe('radweg')
+  })
+  it('S9: ein Radweg ohne knotennahen Treffer (E −51…−17) gilt, wenn er die Achse der Zufahrt kreuzt (grosser Knoten, Ostring 270961529)', () => {
+    const ml: P[] = [lv(0, 0), lv(-200, 0)], rw = [{ id: 50, tags: { highway: 'cycleway' }, linie: [lv(-51, -4.5), lv(-17, -4.5)] }]
+    expect(radwegNeben(ml, 3, 3, rw)).toBeNull()
+    expect(radwegNeben(ml, 3, 3, rw, [lv(0, 0), lv(-40, -10)])).toMatchObject({ id: 50 })      // kreuzt y −4,5 bei x −18
+    expect(radwegNeben(ml, 3, 3, rw, [lv(0, 0), lv(-20, -10)])).toBeNull()                     // kreuzt bei x −9, neben dem Radweg
   })
   it('Radweg von Hand ohne OSM-Linie: 2,00 m direkt am Rand angenommen, Achse y −4, B ab y −5', () => {
     const e = rechne(osm(), [fahrbahn], { eingaben: eg({ velo: { links: 'radweg', rechts: null } }) })

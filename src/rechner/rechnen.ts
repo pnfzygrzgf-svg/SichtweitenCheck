@@ -691,7 +691,7 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // Veloführung je Richtung (E3b): Eingabe, sonst Vorgabe aus OSM (Tags des Arms, Radweg daneben)
   const veloStand = haupt.map((h, j): VeloStand => {
     const r: Richtung = j === 0 ? 'links' : 'rechts'
-    const rw = radwegNeben(h.ml, h.qs.links, h.qs.rechts, k.radwege)
+    const rw = radwegNeben(h.ml, h.qs.links, h.qs.rechts, k.radwege, zMl)
     const [vorgabe, quelle] = veloVorgabe(istWeg(h.arm.wid) ? netz.w(h.arm.wid).t : {}, h.arm.hw, h.arm.sd > 0, rw,
       !h.arm.zufluss && h.arm.veloZufluss ? h.arm.veloZuflussQuelle : null)
     const fuehrung = ke.velo[r] ?? vorgabe

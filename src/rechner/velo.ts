@@ -18,7 +18,7 @@
 // Querschnitten entlang der Vortrittsstrasse (wie die Fahrbahn), der Bordkante folgend.
 // Nur Zahlenwerte der Norm, kein Normtext.
 
-import { type P, add, dot, einheit, links, sub, median, lv95, segSchnitt } from '../geo'
+import { type P, add, dist, dot, einheit, links, sub, median, lv95, segSchnitt } from '../geo'
 import type { OsmWeg } from '../daten/osm'
 import { punkteAufSpur } from './spur'
 import { QUER_VON_M, QUER_BIS_M, QUER_SCHRITT_M } from './hauptachsen'
@@ -44,6 +44,11 @@ export const RADWEG_SUCHE_M = 10
 const RADWEG_PARALLEL_COS = Math.cos(25 * Math.PI / 180)
 /** … mit mindestens so vielen Treffern der Querschnitte */
 const RADWEG_MIN_TREFFER = 3
+/** Annahme (S9, 14.11.2026, Knoten 3035727665): … und der Radweg reicht bis an die Zufahrt: ein Treffer höchstens RADWEG_BIS_KNOTEN_M
+ *  vom Knoten oder seine Linie kreuzt die Achse der Zufahrt auf deren ersten RADWEG_ZUFAHRT_M (grosser Knoten: Ostring 270961529, Radweg
+ *  vor der Zufahrt 17,5 m vom OSM-Knoten). Ein Radweg, der erst weiter weg neben der Strasse liegt (Eigerplatz 28–51 m), gilt nicht */
+export const RADWEG_BIS_KNOTEN_M = 16
+export const RADWEG_ZUFAHRT_M = 40
 
 // ---------------------------------------------------------------- Tab. 3 und Tab. 2
 /** VSS 40 273 Tab. 3: A [m] je Spalte (≤ −4, −2, 0, > 0 %) bis 30 km/h bzw. über 30 km/h */
@@ -119,15 +124,24 @@ const oneway = (t: Record<string, string>) => ['yes', '1', '-1'].includes(t.onew
  * die etwa parallel läuft. Zuerst auf der rechten Seite des Verkehrs zum Knoten (links von u), sonst gegenüber nur ein Radweg in
  * beiden Richtungen. -> Lage (Median) bzw. null
  */
-export function radwegNeben(ml: P[], qsLinks: number, qsRechts: number, radwege: RadwegLinie[]): RadwegLage | null {
+export function radwegNeben(ml: P[], qsLinks: number, qsRechts: number, radwege: RadwegLinie[], zufahrt: readonly P[] | null = null): RadwegLage | null {
   if (!radwege.length || ml.length < 2) return null
+  // Radwege, deren Linie die Achse der Zufahrt auf deren ersten RADWEG_ZUFAHRT_M kreuzt (S9)
+  const kreuzt = new Set<number>()
+  if (zufahrt && zufahrt.length >= 2) {
+    const zs: [P, P][] = []
+    let l = 0
+    for (let i = 0; i + 1 < zufahrt.length && l < RADWEG_ZUFAHRT_M; i++) { zs.push([zufahrt[i], zufahrt[i + 1]]); l += dist(zufahrt[i], zufahrt[i + 1]) }
+    for (const w of radwege) for (let k = 0; k + 1 < w.linie.length && !kreuzt.has(w.id); k++)
+      if (zs.some(([a, b]) => segSchnitt(a, b, w.linie[k], w.linie[k + 1]))) kreuzt.add(w.id)
+  }
   const ab: number[] = []
   for (let s = QUER_VON_M; s <= QUER_BIS_M + 1e-9; s += QUER_SCHRITT_M) ab.push(s)
   const pkte = punkteAufSpur(ml, ab)
   const suche = (seite: 1 | -1, nurZwei: boolean): RadwegLage | null => {
     const rand = seite > 0 ? qsLinks : qsRechts
-    const treffer = new Map<number, number[]>()
-    for (const [q, t] of pkte) {
+    const treffer = new Map<number, number[]>(), nahe = new Set<number>(kreuzt)
+    for (const [i, [q, t]] of pkte.entries()) {
       const n = links(t)
       const a = add(q, n, seite * (rand - 0.3)), b = add(q, n, seite * (rand + RADWEG_SUCHE_M))
       let best: { id: number; x: number } | null = null
@@ -142,9 +156,12 @@ export function radwegNeben(ml: P[], qsLinks: number, qsRechts: number, radwege:
           if (!best || off < best.x) best = { id: w.id, x: off }
         }
       }
-      if (best) treffer.set(best.id, [...(treffer.get(best.id) ?? []), best.x])
+      if (best) {
+        treffer.set(best.id, [...(treffer.get(best.id) ?? []), best.x])
+        if (ab[i] <= RADWEG_BIS_KNOTEN_M + 1e-9) nahe.add(best.id)
+      }
     }
-    const [id, xs] = [...treffer].sort((a, b) => b[1].length - a[1].length)[0] ?? [0, []]
+    const [id, xs] = [...treffer].filter(([wid]) => nahe.has(wid)).sort((a, b) => b[1].length - a[1].length)[0] ?? [0, []]
     if (xs.length < RADWEG_MIN_TREFFER) return null
     const w = radwege.find(r => r.id === id)!
     const bo = Number.parseFloat((w.tags.width ?? '').replace(',', '.'))
