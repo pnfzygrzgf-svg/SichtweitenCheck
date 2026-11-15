@@ -22,7 +22,7 @@
 // Überholachse sowie der Rand für B als Parallelen zur Führungslinie (amRand); Parkierungssonden am gemessenen Rand (sondenRechts).
 // In Lücken des Bords («Rand unbekannt») und ohne Bord rechnet alles wie bisher aus dem Randprofil («aus OSM geschätzt»).
 
-import { type P, add, dist, einheit, links, sub, median, segSchnitt } from '../geo'
+import { type P, add, dist, dot, einheit, links, sub, median, segSchnitt } from '../geo'
 import { bordBis, type ArmBord, type Seite } from './bordarm'
 import type { OsmNetz } from './netz'
 import type { Fahrbahn } from './flaechen'
@@ -372,14 +372,33 @@ export const ZUF_AUSRUNDUNG_MAX_M = 15
 const ZUF_LOKAL_M = 3, ZUF_REFERENZ_M = 10
 
 /** Achse des Zufahrtsstreifens am AV-Bord (3A): Linie und Station, bis zu der die Achse über die Mündung am Achsanfang gerade verlängert ist
- *  (0: nicht verlängert, wie amRand); geradeAb: Station ab dem Knoten, ab der sie nach der Ausrundung gerade läuft (0: keine Ausrundung) */
-export interface ZufahrtAmBord { linie: P[]; verlaengerungBis: number; geradeAb: number }
+ *  (0: nicht verlängert, wie amRand); geradeAb: Station ab dem Knoten, ab der sie nach der Ausrundung gerade läuft (0: keine Ausrundung);
+ *  osmBis: biegt die Zufahrt über die Mündung, folgt die Achse bis zu dieser Station der Form der OSM-Linie (sonst nicht gesetzt) */
+export interface ZufahrtAmBord { linie: P[]; verlaengerungBis: number; geradeAb: number; osmBis?: number }
 
 /** Richtung der Linie zwischen den Bogenlängen s0 und s1 */
 function richtungZwischen(linie: P[], s0: number, s1: number): P | null {
   const q = punkteAufSpur(linie, [s0, s1])
   if (q.length < 2 || dist(q[0][0], q[1][0]) < 1e-6) return null
   return einheit(sub(q[1][0], q[0][0]))
+}
+
+/** Annahme (Bildprüfung 15.11.2026): die gerade Verlängerung zum Knoten liegt höchstens so weit neben der Sehne der OSM-Linie über die
+ *  ersetzte Strecke. Gemessen an 40 Knoten: wo die Zufahrt gerade läuft höchstens 11° (Cäcilienstrasse 282774166, die OSM-Linie liegt am
+ *  Knoten rund 3 m neben der Zufahrt; mit 0,5 m Versatz bzw. 1° Drehung höchstens 12,5°), wo sie biegt 16° bis 27° */
+export const ZUF_SEHNE_GRAD = 14
+
+/** Sperre der geraden Verlängerung zum Knoten (Bildprüfung 15.11.2026): die Gerade ab dem Anfang der Linie (Richtung wie mitVerlaengerung,
+ *  erste 3 m) ersetzt die Zufahrt zwischen dem Knoten und der Station s0; sie gilt nur, wenn sie höchstens ZUF_SEHNE_GRAD neben der Sehne
+ *  der Mittellinie (OSM) von 0 bis s0 liegt, die Zufahrt dort also selbst gerade läuft. Beispiele: Gutenbergstrasse 282774210 (Zufahrt
+ *  25922990) biegt hinter dem Knoten, die Mündung reicht bis 19,3 m, die Gerade aus der Richtung nach dem Bogen lag 23° neben der Sehne
+ *  und zielte 44° neben die bisherige Achse (D 5,2 m neben 0.9.9); Sulgenbachstrasse 132704429 (Zufahrt 13996550) 17° neben der Sehne,
+ *  mit der Ausrundung D auf dem Trottoir. Die Richtung vor Ort (anderer Bord, OSM auf denselben Stationen) zeigt das nicht, weil beide
+ *  Borde und die OSM-Linie dem Bogen folgen */
+export function geradeZumKnoten(linie: P[], mittellinie: P[], s0: number): boolean {
+  if (s0 <= 0) return true
+  const dz = richtungZwischen(linie, 0, Math.min(3, streckeLaenge(linie))), dm = richtungZwischen(mittellinie, 0, s0)
+  return !!dz && !!dm && dz[0] * dm[0] + dz[1] * dm[1] >= Math.cos(ZUF_SEHNE_GRAD * Math.PI / 180)
 }
 
 /** Bogenlänge ab dem Anfang der Linie, ab der sie gerade weiterläuft (Richtung über ZUF_LOKAL_M höchstens ZUF_GERADE_GRAD neben der über
@@ -408,7 +427,8 @@ function ohneAusrundung(z: { linie: P[]; verlaengerungBis: number }, mittellinie
   const dz = richtungZwischen(z.linie, g, g + ZUF_REFERENZ_M), dm = richtungZwischen(mittellinie, s0, s0 + ZUF_REFERENZ_M)
   if (!dz || !dm || dz[0] * dm[0] + dz[1] * dm[1] < Math.cos(ZUF_PARALLEL_GRAD * Math.PI / 180)) return { ...z, geradeAb: 0 }
   const linie = abBogen(z.linie, g)
-  return linie.length >= 2 ? { linie, verlaengerungBis: z.verlaengerungBis, geradeAb: s0 } : { ...z, geradeAb: 0 }
+  return linie.length >= 2 && geradeZumKnoten(linie, mittellinie, s0) ? { linie, verlaengerungBis: z.verlaengerungBis, geradeAb: s0 } :
+    { ...z, geradeAb: 0 }
 }
 
 /** Ende der Einmündung am Achsanfang einer Seite (Abweichung «einmuendung» ohne Anschlusspunkt davor, Führung als Verlängerung des
@@ -444,7 +464,23 @@ export function zufahrtAmBord(mittellinie: P[], qs: Querschnitt, abstand: number
   // amRand liefert je 1 m ab s 0 bis L (der letzte Punkt bei L); mindestens zwei Punkte bleiben
   const L = streckeLaenge(mittellinie)
   const rest = entlang.filter((_, i) => Math.min(i, L) >= bis - 1e-9)
-  return ohneAusrundung(rest.length >= 2 ? { linie: rest, verlaengerungBis: bis } : { linie: entlang, verlaengerungBis: 0 }, mittellinie)
+  // Bildprüfung 15.11.2026: die Gerade gilt nur, wenn die Zufahrt zwischen dem Knoten und dem Anfang der Geraden (nach Mündung und
+  // Ausrundung) selbst gerade läuft (geradeZumKnoten); geprüft wird das Ergebnis, die Ausrundung kann die Richtung nach der Mündung noch
+  // richtigstellen (7209686: Mündung bis 2,1 m in der Ausrundung, Gerade ab 12,1 m)
+  const mit = rest.length >= 2 ? ohneAusrundung({ linie: rest, verlaengerungBis: bis }, mittellinie) : null
+  if (mit && geradeZumKnoten(mit.linie, mittellinie, mit.geradeAb || mit.verlaengerungBis)) return mit
+  // Die Zufahrt biegt über die Mündung: die Achse folgt dort der Form der Mittellinie (OSM) im Abstand, den sie am ersten Bordpunkt nach der
+  // Mündung hat (osmBis). Die Lage kommt so aus dem Bord und nicht aus dem OSM-Knoten: die Schräge des Bausteins zum Achsanfang verschob D an
+  // der Gutenbergstrasse 282774210 mit 0,5 m OSM-Versatz um 1,5 m, so 0,2 m (0.9.9 ebenfalls 0,2 m); D 1,6 m, K 2,0 m neben 0.9.9
+  if (rest.length >= 2) {
+    const i0 = entlang.length - rest.length, s0 = Math.min(i0, L)
+    const q = punkteAufSpur(mittellinie, [s0])
+    if (q.length) {
+      const lage = dot(sub(rest[0], q[0][0]), links(q[0][1]))
+      return { linie: [...versetztVariabel(mittellinie, () => lage).slice(0, i0), ...rest], verlaengerungBis: 0, geradeAb: 0, osmBis: s0 }
+    }
+  }
+  return ohneAusrundung({ linie: entlang, verlaengerungBis: 0 }, mittellinie)
 }
 
 /** Meter (je 1 m) von von bis bis, an denen die Linie amRand der Seite ohne AV-Bord liegt (Lücke bzw. ganze Seite «aus OSM geschätzt»);
