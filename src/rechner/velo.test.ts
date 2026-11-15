@@ -15,7 +15,8 @@ import type { OsmDaten, OsmWeg } from '../daten/osm'
 import type { AvFlaeche } from '../daten/av'
 import type { Hindernis } from './hindernisse'
 import { rechneKnoten } from './rechnen'
-import { tab3Spalte, veloSichtweite, tab2Spalte, trottoirSichtweite, TAB3, TAB2, istRadweg, veloVorgabe, radwegNeben } from './velo'
+import { tab3Spalte, veloSichtweite, tab2Spalte, trottoirSichtweite, TAB3, TAB2, istRadweg, veloVorgabe, radwegNeben,
+  veloStreifenKernfahrbahn } from './velo'
 import { veloTeile, veloLage, VELO_LAENGE_M, VELO_BREITE_M } from './fahrzeug'
 import { KEINE_ALLE_EINGABEN, type Eingaben, type Ergebnis, type KnotenFall } from './typen'
 import { neigungMessung } from './neigung'
@@ -342,5 +343,36 @@ describe('E3b: Fall-Datei Version 4', () => {
     expect(x.eingaben.velo).toEqual({ links: null, rechts: 'kein' })
     expect(x.eingaben.ebikeVerboten).toBeUndefined()
     expect(hx).toEqual(['Eingabe «velo.links» ungültig, Vorgabe', 'Eingabe «ebikeVerboten» ungültig, Vorgabe'])
+  })
+})
+
+// Bildprüfung 15.11.2026: Velostreifen rechts auf der Zufahrt. Nebenstrasse (Weg 2) vom Knoten weg nach Süden digitalisiert, der Verkehr zum
+// Knoten fährt nach Norden, rechts davon liegt die Digitalisierung links (cycleway:left). Handrechnung: Fahrbahn 5,00 m, zwei Richtungen;
+// mit Velostreifen 1,50 m netto 3,50 m, je Richtung 1,75 m, Mitte 0,875 m neben dem Streifen: Achse 2,375 m vom rechten Rand x = +2,5,
+// also x = +0,125, D 0,50 m links davon x = −0,375 (ohne Streifen D bei x = +0,75). Kernfahrbahn (advisory): kein Abzug.
+describe('Velostreifen auf der Zufahrt (Bildprüfung 15.11.2026)', () => {
+  const mitZufahrt = (tags: Record<string, string>): OsmDaten => {
+    const o = osm()
+    return { ...o, wege: o.wege.map(w => (w.id === 2 ? { ...w, tags: { ...w.tags, ...tags } } : w)) }
+  }
+  it('veloStreifenKernfahrbahn: advisory auf der Seite rechts des Verkehrs zum Knoten', () => {
+    expect(veloStreifenKernfahrbahn({ cycleway: 'lane', 'cycleway:lane': 'advisory' }, false)).toBe(true)
+    expect(veloStreifenKernfahrbahn({ 'cycleway:right': 'lane' }, false)).toBe(false)
+    expect(veloStreifenKernfahrbahn({ 'cycleway:left': 'lane', 'cycleway:left:lane': 'advisory' }, true)).toBe(true)
+    expect(veloStreifenKernfahrbahn({ 'cycleway:both': 'lane', 'cycleway:both:lane': 'exclusive' }, false)).toBe(false)
+  })
+  it('ohne Velostreifen: D bei x = +0,75', () => {
+    nahe(rechne(mitZufahrt({}), [fahrbahn]).D, 0.75, -6)
+  })
+  it('cycleway:left=lane (rechts des Verkehrs zum Knoten): Auto links vom Streifen, D bei x = −0,375', () => {
+    const e = rechne(mitZufahrt({ 'cycleway:left': 'lane' }), [fahrbahn])
+    nahe(e.D, -0.375, -6)
+    expect((e.herleitung ?? [])[0]).toContain('Velostreifen rechts 1,50 m abgezogen (Annahme, OSM cycleway:left=lane)')
+  })
+  it('Velostreifen nur auf der Gegenseite (cycleway:right=lane): kein Abzug', () => {
+    nahe(rechne(mitZufahrt({ 'cycleway:right': 'lane' }), [fahrbahn]).D, 0.75, -6)
+  })
+  it('Kernfahrbahn (cycleway:left:lane=advisory): kein Abzug', () => {
+    nahe(rechne(mitZufahrt({ 'cycleway:left': 'lane', 'cycleway:left:lane': 'advisory' }), [fahrbahn]).D, 0.75, -6)
   })
 })

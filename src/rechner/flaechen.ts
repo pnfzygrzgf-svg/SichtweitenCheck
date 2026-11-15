@@ -103,6 +103,12 @@ export class Fahrbahn {
   constructor(av: AvFlaeche[]) { this.r = new Raster(av, ['Strasse_Weg']) }
   get polys(): Teil[] { return this.r.teile }
   enthaelt(p: P): boolean { return this.r.enthaelt(p) }
+  /** Abstand von der Fahrbahn (0 darauf); Flächen innert such m, weiter weg such */
+  abstand(p: P, such = 30): number {
+    if (this.enthaelt(p)) return 0
+    const t = this.r.imUmkreis(p, such)
+    return t.length ? Math.min(such, abstandPunkt(t.map(x => x.poly), p)) : such
+  }
 
   /** Fahrbahn.sehne: Querschnitt durch p in Richtung r (rechts) -> [abstand_rechts, abstand_links] oder null */
   sehne(p: P, r: P): [number, number] | null {

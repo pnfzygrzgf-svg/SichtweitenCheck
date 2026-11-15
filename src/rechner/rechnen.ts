@@ -91,7 +91,8 @@ import { armMittellinieMitEnde, muendungGeglaettet, querschnitt, fahrstreifenAch
   abBogen, randLinksBei, randRechtsBei, D_MFZ_M, VERLAENGERUNG_M, SEHNE_OFFEN_ANTEIL, amRand, fahrbahnMitte, fahrbahnBreite, randOhneBord,
   zufahrtAmBord, type ZufahrtAmBord,
   type Querschnitt, type ArmLinie } from './hauptachsen'
-import { armBord, abzweigungenAm, durchgehendeAchse, randDurchKnoten, ABZWEIG_GERADEAUS_GRAD, BORD_RICHTUNG_M, RAND_ANKER_BIS_M, type ArmBord }
+import { armBord, abzweigungenAm, durchgehendeAchse, randDurchKnoten, kurveNebenFahrbahn, ABZWEIG_GERADEAUS_GRAD, BORD_RICHTUNG_M,
+  RAND_ANKER_BIS_M, RAND_NEBEN_FAHRBAHN_MAX_M, type ArmBord }
   from './bordarm'
 import { massnahmenRechnen, type Variante, type VarianteRichtung } from './massnahmen'
 import { PROFIL_MIN_M, ZUFAHRT_STEIL_PROZENT, modellName } from './neigung'
@@ -99,7 +100,7 @@ import { B_INNERORTS_M, B_AUSSERORTS_M, istAusserorts, beobachtungsdistanz, beob
   FAHRERSITZ_M } from './beobachtung'
 import { sichtEntlang, sichtdreieck, verdecktVoll, PALISADE_MIN_M, type Verdeckend } from './sicht'
 import { PW_LAENGE_M } from './fahrzeug'
-import { veloSichtweite, trottoirSichtweite, radwegLinien, radwegNeben, veloVorgabe, trottoirNeben, richtungsAenderung, KURVE_GRAD,
+import { veloSichtweite, trottoirSichtweite, radwegLinien, radwegNeben, veloVorgabe, veloStreifenKernfahrbahn, trottoirNeben, richtungsAenderung, KURVE_GRAD,
   D_VELO_M, RADSTREIFEN_M, RADWEG_BREITE_M, RADWEG_NAH_M, VELOFUEHRUNG_TEXT, TAB2, TROTTOIR_NEIGUNG_AUSLEGUNG, type RadwegLinie, type RadwegLage,
   type Velofuehrung } from './velo'
 import { rechterArm, rechteArme, linkerArm, RECHTS_MIN_GRAD, zustandAbb6, rvMindest, sichtfeldEng, RV_TEMPO, RV_B_M, RV_A_M, RV_A_MIN_M, RV_ZIEL_M, SCHMAL_M,
@@ -739,8 +740,14 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // A7: haben beide Arme nach der Einmündung einen gemessenen Bord, verbindet eine Kurve tangential an beide Borde die Anschlusspunkte
   // (randDurchKnoten; gerade Strasse: Gerade); sonst wie bisher die Ränder beider Arme bis zum Knoten (Führungslinie bzw. Randprofil)
   const [r0, r1] = randTeile
-  const rand = rvRand ?? (r0.anker && r1.anker ? randDurchKnoten(r0.linie, r0.anker, r1.linie, r1.anker) :
-    [...[...r0.linie].reverse(), ...r1.linie])
+  // Bildprüfung 15.11.2026: liegt die Kurve weiter als RAND_NEBEN_FAHRBAHN_MAX_M neben der AV-Strassenfläche, gilt der Rand wie ohne
+  // Anschlusspunkte (Beispiel Turnierstrasse 715713203: Anschlusspunkt am Waldrand hinter einem Waldweg)
+  const durch = !rvRand && r0.anker && r1.anker ? randDurchKnoten(r0.linie, r0.anker, r1.linie, r1.anker) : null
+  const durchNeben = durch ? kurveNebenFahrbahn(durch, r0.anker!, r1.anker!, q => fahrbahn.abstand(q)) : 0
+  const mitKurve = !!durch && durchNeben <= RAND_NEBEN_FAHRBAHN_MAX_M
+  const rand = rvRand ?? (mitKurve ? durch! : [...[...r0.linie].reverse(), ...r1.linie])
+  if (durch && !mitKurve) hinweise.push(`Der Rand der Vortrittsstrasse über die Einmündung läge nach dem AV-Bord bis ${f1(durchNeben)} m neben ` +
+    'der Strassenfläche (z. B. Wald hinter einem Weg): Rand aus den Rändern beider Arme bis zum Knoten; Lage von D vor Ort prüfen.')
   const nah = rvRand ? randTeile[1].abstand : Math.max(randTeile[0].abstand, randTeile[1].abstand)
   // Veloführung je Richtung (E3b): Eingabe, sonst Vorgabe aus OSM (Tags des Arms, Radweg daneben)
   const veloStand = haupt.map((h, j): VeloStand => {
@@ -877,8 +884,15 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
     sondenL.push(add(q, r, -(sh[1] - PARK_SONDE_M)))
   })
   const zParkR = parkStreifen(sondenR, park), zParkL = parkStreifen(sondenL, park)
-  const zAbzug: AbzugQuelle | null = zParkR.abzug || zParkL.abzug ?
-    () => ({ r: { park: zParkR.abzug, velo: 0 }, l: { park: zParkL.abzug, velo: 0 } }) : null
+  // Velostreifen rechts auf der Zufahrt (OSM, Seite rechts des Verkehrs zum Knoten, wie veloVorgabe der Arme): das wartende Auto steht
+  // links davon, RADSTREIFEN_M ab dem Bord bzw. der Parkierung abgezogen (Bildprüfung 15.11.2026, Beispiel Turnierstrasse 715713203:
+  // D auf dem Velostreifen am Waldrand). Nicht beim Velo gegen die Einbahn (dort wartet kein Auto) und nicht bei einer Kernfahrbahn
+  // (veloStreifenKernfahrbahn: Autos befahren den Streifen)
+  const [zVeloF, zVeloQ] = zVeloGegen ? ['kein', ''] : veloVorgabe(netz.w(zArm.wid).t, zArm.hw, zArm.sd > 0, null)
+  const zVeloR = zVeloF === 'radstreifen' && !veloStreifenKernfahrbahn(netz.w(zArm.wid).t, zArm.sd > 0) ? RADSTREIFEN_M : 0
+  const zVeloText = zVeloR ? `; Velostreifen rechts ${f2(zVeloR)} m abgezogen (Annahme, ${zVeloQ})` : ''
+  const zAbzug: AbzugQuelle | null = zParkR.abzug || zParkL.abzug || zVeloR ?
+    () => ({ r: { park: zParkR.abzug, velo: zVeloR }, l: { park: zParkL.abzug, velo: 0 } }) : null
   const bordSehne = new Map(ref.map(([q], i) => [q, bordSehnen[i]]))
   const fs = zOffen ? null : fahrstreifenmitte(ref, art, zMitBord ? { sehne: (q: P) => bordSehne.get(q) ?? null } : fahrbahn, zAbzug, 0)
   // Ränder je Stelle (Ausreisser verworfen, geglättet); zu wenige gültige Stellen: feste Lage aus dem Median wie bisher
@@ -886,17 +900,19 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   if (zNurRechts) {
     // 3A: Parallele zur Führungslinie rechts, Fahrzeugmitte ZUF_RAND_ANNAHME_M vom Bord bzw. vom Parkstreifen (Prüfpunkte am Bord)
     for (const id of zParkR.abzug ? zParkR.ids ?? [] : []) parkEinfluss.push({ id, grund: 'Parkstreifenabzug der Zufahrt / Lage von Achse und Beobachtungspunkt' })
-    const abstandR = zParkR.abzug + ZUF_RAND_ANNAHME_M
+    const abstandR = zParkR.abzug + zVeloR + ZUF_RAND_ANNAHME_M
     zBordAbstand = abstandR
     zLage = LAGE_ERSATZ
     const pz = zParkR.abzug ? `; ${parkStreifenText(zParkR)}` : ''
     zText = l => `Achse des Zufahrtsstreifens parallel zum AV-Bord rechts, ${f2(abstandR)} m davon (linker Rand der Zufahrt nicht in der AV: ` +
-      `Fahrzeugmitte ${f2(ZUF_RAND_ANNAHME_M)} m vom ${zParkR.abzug ? 'Parkstreifen' : 'Bord'} angenommen${verlText()}; am Nullpunkt ${seiteOsm(l)}${pz})`
+      `Fahrzeugmitte ${f2(ZUF_RAND_ANNAHME_M)} m vom ${zVeloR ? 'Velostreifen' : zParkR.abzug ? 'Parkstreifen' : 'Bord'} angenommen${verlText()}; ` +
+      `am Nullpunkt ${seiteOsm(l)}${pz}${zVeloText})`
     zQuelle = zText(zLage)
     an.wartend.push('Die amtliche Vermessung zeigt den linken Rand der Zufahrt nicht: das wartende Fahrzeug steht mit der ' +
-      `Mitte ${f2(ZUF_RAND_ANNAHME_M)} m vom rechten ${zParkR.abzug ? 'Parkstreifen' : 'Bord'} (Annahme).`)
+      `Mitte ${f2(ZUF_RAND_ANNAHME_M)} m vom rechten ${zVeloR ? 'Velostreifen' : zParkR.abzug ? 'Parkstreifen' : 'Bord'} (Annahme).`)
     if (zParkR.abzug) an.wartend.push(`Parkfelder entlang der Zufahrt: ${f2(park.streifenBreiteM)} m abgezogen, Achse, D und F_B ` +
       'entsprechend verschoben.')
+    if (zVeloR) an.wartend.push(`Velostreifen rechts auf der Zufahrt (${zVeloQ}): ${f2(zVeloR)} m abgezogen (Annahme).`)
   } else if (fs) {
     for (const id of [...(fs.abzugParkR ? zParkR.ids ?? [] : []), ...(fs.abzugParkL ? zParkL.ids ?? [] : [])])
       parkEinfluss.push({ id, grund: 'Parkstreifenabzug der Zufahrt / Lage von Achse und Beobachtungspunkt' })
@@ -908,7 +924,8 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
       // A7: Parallele zur Führungslinie rechts im Abstand der Fahrstreifenmitte (senkrecht zum Bord)
       zBordAbstand = fs.vomRand
       zText = l => `Achse des Zufahrtsstreifens parallel zum AV-Bord rechts, ${f2(fs.vomRand)} m davon (Fahrbahn ${f1(fs.breite)} m senkrecht ` +
-        `zum Bord im Median, ${fs.nSehnen} Querschnitte, ${mitteText}${verlText()}; am Nullpunkt ${seiteOsm(l)}${pz.length ? `; ${pz.join('; ')}` : ''})`
+        `zum Bord im Median, ${fs.nSehnen} Querschnitte, ${mitteText}${verlText()}; am Nullpunkt ${seiteOsm(l)}${pz.length ? `; ${pz.join('; ')}` : ''}` +
+        `${zVeloText})`
       zQuelle = zText(zLage)
     } else if (rp) {
       // Mündung (Knoten bis zur ersten stetigen Stelle): Abstand zum rechten AV-Rand konstant (lageMuendung)
@@ -919,15 +936,17 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
       })
       const rpText = `${rp.n} Sehnen${rp.verworfen ? `, ${rp.verworfen} Ausreisser verworfen` : ''}`
       zText = l => `Achse des Zufahrtsstreifens aus den AV-Querschnitten der Zufahrt je Stelle (Fahrbahn ${f1(fs.breite)} m im Median, ` +
-        `${rpText}, ${mitteText}; Lage folgt der Fahrbahn, am Nullpunkt ${seiteOsm(l)}${pz.length ? `; ${pz.join('; ')}` : ''})`
+        `${rpText}, ${mitteText}; Lage folgt der Fahrbahn, am Nullpunkt ${seiteOsm(l)}${pz.length ? `; ${pz.join('; ')}` : ''}${zVeloText})`
       zQuelle = zText(zLage)
     } else
       zQuelle = `Achse des Zufahrtsstreifens aus dem AV-Querschnitt der Zufahrt (Fahrbahn ${f1(fs.breite)} m, ${mitteText}, ` +
         `${fs.nSehnen} Sehnen; ohne genügend AV-Querschnitte je Stelle: feste Lage ${seiteOsm(zLage)}` +
-        `${pz.length ? `; ${pz.join('; ')}` : ''})`
+        `${pz.length ? `; ${pz.join('; ')}` : ''}${zVeloText})`
     // Festgelegter Wortlaut (Seite und Zählung der Prüfpunkte stehen in der Herleitung)
     if (pz.length) an.wartend.push(`Parkfelder entlang der Zufahrt: ${pz.length > 1 ? '2 × ' : ''}${f2(park.streifenBreiteM)} m abgezogen, Achse, D und F_B ` +
       'entsprechend verschoben.')
+    if (zVeloR) an.wartend.push(`Velostreifen rechts auf der Zufahrt (${zVeloQ}): das wartende Fahrzeug steht links davon, ${f2(zVeloR)} m ` +
+      'abgezogen (Annahme).')
   } else {
     const [l0, , q] = lageOsm(netz, zArm.wid, LAGE_ERSATZ)
     zLage = l0 ?? LAGE_ERSATZ
@@ -1007,7 +1026,7 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   if (!beob.randGefunden) hinweise.push('Die Zufahrtsachse schneidet den Rand der Vortrittsstrasse nicht: Rand im Abstand der halben Fahrbahn angenommen.')
   // A7: Nullpunkt bzw. D in einer Lücke des AV-Bords (Arm bzw. Zufahrt mit Bord, dort aber «Rand unbekannt»): aus OSM geschätzt; über
   // die Einmündung zwischen zwei Anschlusspunkten (randDurchKnoten) kommt der Rand aus dem Bord beider Arme
-  else if (rvRand || !(r0.anker && r1.anker)) {
+  else if (rvRand || !mitKurve) {
     const j = rvRand ? 1 : dist(beob.rand, lot(randTeile[0].linie, beob.rand).p) <= dist(beob.rand, lot(randTeile[1].linie, beob.rand).p) ? 0 : 1
     const { ml, qs } = haupt[j].seiteZ
     if (qs.bord && randOhneBord(qs, randTeile[j].seite, Math.round(lot(ml, beob.rand).s), Math.round(lot(ml, beob.rand).s)) > 0)

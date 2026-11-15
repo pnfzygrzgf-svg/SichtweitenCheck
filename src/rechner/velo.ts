@@ -195,6 +195,15 @@ export function veloVorgabe(t: Record<string, string>, hw: string, vomKnotenWeg:
   return ['misch', 'ohne Veloanlage in OSM']
 }
 
+/** Velostreifen als Kernfahrbahn erfasst (OSM cycleway[:<Seite>|:both]:lane=advisory: gestrichelt, Autos dürfen ihn befahren), Seite rechts
+ *  des Verkehrs zum Knoten wie veloVorgabe. Das wartende Auto steht dann nicht sicher links davon, die Zufahrt zieht ihn nicht ab
+ *  (Bildprüfung 15.11.2026, Viktoriarain 6048677147: 6,7 m Fahrbahn mit Kernfahrbahn). Beispiel: { cycleway: 'lane',
+ *  'cycleway:lane': 'advisory' } → true; { 'cycleway:right': 'lane' } → false */
+export function veloStreifenKernfahrbahn(t: Record<string, string>, vomKnotenWeg: boolean): boolean {
+  const seite = vomKnotenWeg ? 'left' : 'right'
+  return (t[`cycleway:${seite}:lane`] ?? t['cycleway:both:lane'] ?? t['cycleway:lane']) === 'advisory'
+}
+
 /** Velo gegen die Einbahn: Führung auf der Seite seite (für das Velo rechts), Quelle mit dem Tag des Gegenverkehrs */
 function veloGegenVorgabe(t: Record<string, string>, seite: string, gegen: string, radweg: RadwegLage | null): [Velofuehrung, string] {
   const zusatz = `Velo gegen die Einbahn (OSM ${gegen})`

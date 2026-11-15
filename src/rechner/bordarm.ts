@@ -372,6 +372,25 @@ export function randDurchKnoten(linie0: readonly P[], a0: BordAnker, linie1: rea
   return [...arm0, ...(c > 0.05 ? kurve : []), a1.p, ...linie1.slice(a1.s + 1)]
 }
 
+/** Annahme (Bildprüfung 15.11.2026): die Kurve von randDurchKnoten liegt höchstens so weit neben der AV-Strassenfläche (Strasse_Weg). Weiter
+ *  daneben liegt ein Anschlusspunkt nicht am Rand der Vortrittsstrasse, der Rand gilt dann wie ohne Anschlusspunkte (Ränder beider Arme
+ *  bis zum Knoten). Beispiel Turnierstrasse 715713203: Anschlusspunkt des Südarms am Waldrand hinter einem Waldweg (Wald als Bord, S6),
+ *  die Kurve lief bis 5,8 m durch den Wald und legte D auf den Velostreifen am Waldrand; an den übrigen Vergleichsknoten höchstens 0,7 m */
+export const RAND_NEBEN_FAHRBAHN_MAX_M = 2
+
+/** grösster Abstand der Kurve von randDurchKnoten (zwischen den Anschlusspunkten a0 und a1, je höchstens 0,5 m) von der Fahrbahn;
+ *  abstand(p): 0 auf der Fahrbahn. Beispiel: Kurve auf N −3, Fahrbahn bis N −3 → 0 */
+export function kurveNebenFahrbahn(rand: readonly P[], a0: BordAnker, a1: BordAnker, abstand: (p: P) => number): number {
+  const i0 = rand.indexOf(a0.p), i1 = rand.indexOf(a1.p)
+  if (i0 < 0 || i1 <= i0) return 0
+  let mx = 0
+  for (let j = i0; j < i1; j++) {
+    const a = rand[j], b = rand[j + 1], n = Math.max(1, Math.ceil(dist(a, b) / 0.5))
+    for (let m = 0; m <= n; m++) mx = Math.max(mx, abstand([a[0] + (b[0] - a[0]) * m / n, a[1] + (b[1] - a[1]) * m / n]))
+  }
+  return mx
+}
+
 /** Bord eines Arms nur bis zur Station bis (z. B. bis zur Teilung der Fahrbahn in zwei Einbahnen: dahinter überbrückt das Bordmodell die
  *  Insel, der Rand der Gegenrichtung wäre der Aussenrand der anderen Einbahn); dahinter geben fuehrung und rand null, luecke zählt nicht */
 export function bordBis(b: ArmBord, bis: number): ArmBord {

@@ -17,7 +17,7 @@ import { rechneKnoten } from './rechnen'
 import { OsmNetz } from './netz'
 import { Fahrbahn } from './flaechen'
 import { querschnitt, sondenRechts, amRand, fahrbahnBreite } from './hauptachsen'
-import { armBord, abzweigungenAm, randDurchKnoten, ABZWEIG_NAH_M } from './bordarm'
+import { armBord, abzweigungenAm, randDurchKnoten, kurveNebenFahrbahn, ABZWEIG_NAH_M, RAND_NEBEN_FAHRBAHN_MAX_M } from './bordarm'
 import { PARK_SONDE_M } from './fahrstreifen'
 import type { Ergebnis, RichtungErgebnis } from './typen'
 
@@ -262,5 +262,24 @@ describe('A7: Rand für B über die Einmündung (randDurchKnoten)', () => {
     // gerade Verlängerung von a0 bis zum Scheitel (x = 0): Abstand zum Bogen R (1 / cos 12° − 1) = 1,1 m
     const t = R * Math.sin(w) / Math.cos(w), gerade = [rel(a0.p)[0] + Math.cos(w) * t, rel(a0.p)[1] + Math.sin(w) * t]
     expect(Math.hypot(gerade[0], gerade[1] + R) - R).toBeGreaterThan(1)
+  })
+})
+
+// Bildprüfung 15.11.2026 (Turnierstrasse 715713203): die Kurve über die Einmündung liegt höchstens RAND_NEBEN_FAHRBAHN_MAX_M neben der
+// Fahrbahn, sonst gilt der Rand wie ohne Anschlusspunkte. Fahrbahn y ≥ −3 (Abstand −3 − y), Anschlusspunkte auf y = −3.
+describe('Rand über die Einmündung neben der Fahrbahn (kurveNebenFahrbahn)', () => {
+  const abstand = (p: P) => Math.max(0, -3 - rel(p)[1])
+  const a0 = { s: 3, p: lv(-10, -3), d: [-1, 0] as P }, a1 = { s: 3, p: lv(10, -3), d: [1, 0] as P }
+  it('gerade Strasse: Kurve auf dem Fahrbahnrand → 0', () => {
+    const l = randDurchKnoten([lv(-7, -3), lv(-8, -3), lv(-9, -3), a0.p, lv(-11, -3)], a0, [lv(7, -3), lv(8, -3), lv(9, -3), a1.p, lv(11, -3)], a1)
+    expect(kurveNebenFahrbahn(l, a0, a1, abstand)).toBeCloseTo(0, 9)
+  })
+  it('Kurve bis y = −9 (6 m neben der Fahrbahn, wie durch den Wald) → 6; nur Punkte zwischen den Anschlusspunkten zählen', () => {
+    const l = [lv(-20, -30), a0.p, lv(-5, -8), lv(0, -9), lv(5, -8), a1.p, lv(20, -30)]
+    expect(kurveNebenFahrbahn(l, a0, a1, abstand)).toBeCloseTo(6, 9)
+    expect(6).toBeGreaterThan(RAND_NEBEN_FAHRBAHN_MAX_M)
+  })
+  it('Anschlusspunkte nicht in der Linie: 0', () => {
+    expect(kurveNebenFahrbahn([lv(0, -9), lv(1, -9)], a0, a1, abstand)).toBe(0)
   })
 })
