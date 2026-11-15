@@ -421,14 +421,34 @@ export function geradeAbAnfang(linie: P[]): number {
  *  dahinter liegt 16° schräg zur Gasse, D läge am Gegenrand. Der andere Bord taugt dafür nicht: neben einer Insel (2860577444) liegt er 17°
  *  schräg */
 function ohneAusrundung(z: { linie: P[]; verlaengerungBis: number }, mittellinie: P[]): ZufahrtAmBord {
+  const ohne = geradeRichtung({ ...z, geradeAb: 0 })
   const g = geradeAbAnfang(z.linie)
-  if (g <= 0) return { ...z, geradeAb: 0 }
+  if (g <= 0) return ohne
   const s0 = z.verlaengerungBis + g
   const dz = richtungZwischen(z.linie, g, g + ZUF_REFERENZ_M), dm = richtungZwischen(mittellinie, s0, s0 + ZUF_REFERENZ_M)
-  if (!dz || !dm || dz[0] * dm[0] + dz[1] * dm[1] < Math.cos(ZUF_PARALLEL_GRAD * Math.PI / 180)) return { ...z, geradeAb: 0 }
+  if (!dz || !dm || dz[0] * dm[0] + dz[1] * dm[1] < Math.cos(ZUF_PARALLEL_GRAD * Math.PI / 180)) return ohne
   const linie = abBogen(z.linie, g)
-  return linie.length >= 2 && geradeZumKnoten(linie, mittellinie, s0) ? { linie, verlaengerungBis: z.verlaengerungBis, geradeAb: s0 } :
-    { ...z, geradeAb: 0 }
+  if (linie.length < 2) return ohne
+  const mit = geradeRichtung({ linie, verlaengerungBis: z.verlaengerungBis, geradeAb: s0 })
+  return geradeZumKnoten(mit.linie, mittellinie, s0) ? mit : ohne
+}
+
+/** Annahme (Bildprüfung 15.11.2026): ein Knickstück am Anfang der Geraden zum Knoten, kürzer als ZUF_KNICK_M und mehr als ZUF_KNICK_GRAD
+ *  neben der Richtung der ZUF_LOKAL_M danach, gehört noch zur Ausrundung bzw. Mündung */
+export const ZUF_KNICK_M = 1
+export const ZUF_KNICK_GRAD = 10
+
+/** Knickstück am Anfang der Geraden zum Knoten weglassen (Bildprüfung 15.11.2026): der Aufrufer verlängert die Achse aus der Richtung ihrer
+ *  ersten 3 m (mitVerlaengerung) ab ihrem ersten Punkt. Beispiel Freiburgstrasse 282772935 (Zufahrt 25922829): erstes Stück 0,4 m mit 196°,
+ *  danach 183°; die Gerade begann neben der Bordparallelen und zielte 185°, D 0,23 m zu nahe am Bord (Auto auf dem Trottoir). Nur mit
+ *  gerader Verlängerung (verlaengerungBis bzw. geradeAb), sonst unverändert */
+function geradeRichtung(z: ZufahrtAmBord): ZufahrtAmBord {
+  if (!(z.verlaengerungBis || z.geradeAb) || z.linie.length < 3) return z
+  const l0 = dist(z.linie[0], z.linie[1])
+  if (l0 >= ZUF_KNICK_M || streckeLaenge(z.linie) < l0 + ZUF_LOKAL_M) return z
+  const d0 = einheit(sub(z.linie[1], z.linie[0])), d1 = richtungZwischen(z.linie, l0, l0 + ZUF_LOKAL_M)
+  if (!d1 || d0[0] * d1[0] + d0[1] * d1[1] >= Math.cos(ZUF_KNICK_GRAD * Math.PI / 180)) return z
+  return { ...z, linie: z.linie.slice(1) }
 }
 
 /** Ende der Einmündung am Achsanfang einer Seite (Abweichung «einmuendung» ohne Anschlusspunkt davor, Führung als Verlängerung des
@@ -468,7 +488,7 @@ export function zufahrtAmBord(mittellinie: P[], qs: Querschnitt, abstand: number
   // Ausrundung) selbst gerade läuft (geradeZumKnoten); geprüft wird das Ergebnis, die Ausrundung kann die Richtung nach der Mündung noch
   // richtigstellen (7209686: Mündung bis 2,1 m in der Ausrundung, Gerade ab 12,1 m)
   const mit = rest.length >= 2 ? ohneAusrundung({ linie: rest, verlaengerungBis: bis }, mittellinie) : null
-  if (mit && geradeZumKnoten(mit.linie, mittellinie, mit.geradeAb || mit.verlaengerungBis)) return mit
+  if (mit && (mit.geradeAb || mit.verlaengerungBis) && geradeZumKnoten(mit.linie, mittellinie, mit.geradeAb || mit.verlaengerungBis)) return mit
   // Die Zufahrt biegt über die Mündung: die Achse folgt dort der Form der Mittellinie (OSM) im Abstand, den sie am ersten Bordpunkt nach der
   // Mündung hat (osmBis). Die Lage kommt so aus dem Bord und nicht aus dem OSM-Knoten: die Schräge des Bausteins zum Achsanfang verschob D an
   // der Gutenbergstrasse 282774210 mit 0,5 m OSM-Versatz um 1,5 m, so 0,2 m (0.9.9 ebenfalls 0,2 m); D 1,6 m, K 2,0 m neben 0.9.9

@@ -69,7 +69,7 @@ import { zuerichEntlang } from '../daten/anbieter/gemeinsam/zuerichZuordnung'
 import { type P, lv95, wgs, neg, drehung, kreuz, dist, links, rechts, einheit, imPolygon, wdiff, sub, add, abstandStrecke } from '../geo'
 import type { OsmDaten } from '../daten/osm'
 import type { AvFlaeche } from '../daten/av'
-import { OsmNetz, abschneiden } from './netz'
+import { OsmNetz, abschneiden, streckeLaenge } from './netz'
 import { Fahrbahn, Gebaeude, Flaechen, SEHNE_HALB } from './flaechen'
 import { OsmAchsen, type SpurEnde } from './achsen'
 import { fahrstreifenmitte, lageOsm, LAGE_ERSATZ, randProfil, fahrstreifenLagen, profilBei, lageMuendung } from './fahrstreifen'
@@ -150,6 +150,14 @@ const ZUF_SCHRITT_M = 2
 /** Annahme (3A, 14.11.2026): Zufahrt mit AV-Bord nur rechts (aus Sicht des wartenden Fahrzeugs), linker Rand bzw. Breite unbekannt:
  *  Fahrzeugmitte so weit vom rechten Bord (bzw. vom Parkstreifen) */
 export const ZUF_RAND_ANNAHME_M = 1.5
+/** Annahme (Bildprüfung 15.11.2026): ist die Achse über die Mündung konstruiert (Gerade aus 3A bzw. der Ausrundung, OSM-Form im Bogen),
+ *  liegt sie an D höchstens so viel näher am AV-Rand rechts als vorgesehen; sonst wird sie um den Rest vom Rand weg verschoben (der
+ *  vorgesehene Abstand vom Rand gilt auch an D). Beispiele: Lilienweg 418725697 Velo 0,24 statt 0,50 m vom Trottoir, Freiburgstrasse
+ *  282772935 Auto 0,96 statt 1,39 m vom Bord */
+export const ZUF_RAND_TOL_M = 0.1
+/** Annahme dazu: nur bis zu diesem Fehlbetrag; ein grösserer zeigt einen anderen Rand an (z. B. Verkehrsinsel in der Zufahrt, Schwarztorstrasse
+ *  31412304, Zufahrt 443675321: 2,62 m, der vorgesehene Abstand ist dort an der ganzen Breite neben der Insel gemessen) und bleibt */
+export const ZUF_RAND_MAX_M = 1.0
 /** nächstliegender Rand: so weit entlang der Arme gezeichnet */
 const RAND_LAENGE_M = 60
 /** Veloachse von Hand: Versatz ab diesem Wert zählt (darunter Ziehungenauigkeit) */
@@ -1010,9 +1018,6 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // F_B seitlich von Hand (Korrektur, wenn die App die Fahrlinie falsch legt, z. B. wegen einer Sperrfläche): die ganze Zufahrtsachse wandert
   // parallel, D, K und der Nullpunkt folgen, B bleibt. Die Achse läuft vom Knoten weg: links der fahrenden Person liegt rechts von ihr
   const zVersatz = ke.zufahrtVersatz ?? 0
-  const zAchse = zVersatz ? versetzt(zAchseBerechnet, -zVersatz) : zAchseBerechnet
-  /** seitliche Lage der Zufahrtsachse zur OSM-Linie bei der Bogenlänge s auf zMl */
-  const zLageBei = (s: number) => (zProf ? profilBei(zProf.s, zProf.lage, s) : zLage) - zVersatz
 
   // B und D
   const ao = eg.innerorts == null ? istAusserorts(netz, [aL.wid, aR.wid]) : { ausserorts: !eg.innerorts, grund: eg.bundesbelege?.innerorts?.wert === eg.innerorts ? bundBelegText(eg.bundesbelege.innerorts) : 'eigener Prüfung der Ortslage' }
@@ -1023,6 +1028,24 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // ohne Schnitt mit dem Rand: Rand im Abstand nah vom Knoten (Verlängerung plus halbe Fahrbahn auf der Zufahrtsachse)
   // D am Fahrer*innensitz links der Achse; ein Velo (E4, Velo gegen die Einbahn) auf der Achse
   const dSeitlich = zufahrtVelo ? 0 : FAHRERSITZ_M
+  // Mindestabstand an D (ZUF_RAND_TOL_M): nur bei einer über die Mündung konstruierten Achse und ohne Versatz von Hand. Gemessen senkrecht
+  // zur Achse an D bis zum AV-Fahrbahnrand rechts (Fahrbahn.sehne; negativ, wenn D ausserhalb liegt)
+  let zVersatzRand = 0
+  if (!zVersatz && zAm && zAbstand !== null && (zAm.verlaengerungBis || zAm.geradeAb || zAm.osmBis)) {
+    const b0 = beobachtungspunkt(zAchseBerechnet, rand, B, kp, VERLAENGERUNG_M + nah, dSeitlich)
+    const lt = lot(zAchseBerechnet, b0.Dachse), L0 = streckeLaenge(zAchseBerechnet)
+    const q = punkteAufSpur(zAchseBerechnet, [Math.max(0, lt.s - 0.5), Math.min(L0, lt.s + 0.5)])
+    const sh = q.length === 2 ? fahrbahn.sehne(b0.Dachse, links(einheit(sub(q[1][0], q[0][0])))) : null
+    if (sh && zAbstand - sh[0] > ZUF_RAND_TOL_M && zAbstand - sh[0] <= ZUF_RAND_MAX_M) {
+      zVersatzRand = zAbstand - sh[0]
+      an.wartend.push(`An D liegt der AV-Fahrbahnrand rechts ${f2(sh[0])} m von der Achse statt ${f2(zAbstand)} m (Achse über die Mündung ` +
+        `konstruiert): Achse um ${f2(zVersatzRand)} m vom Rand weg verschoben (Annahme: der vorgesehene Abstand gilt auch an D).`)
+    }
+  }
+  const zVersatzAlle = zVersatz + zVersatzRand
+  const zAchse = zVersatzAlle ? versetzt(zAchseBerechnet, -zVersatzAlle) : zAchseBerechnet
+  /** seitliche Lage der Zufahrtsachse zur OSM-Linie bei der Bogenlänge s auf zMl */
+  const zLageBei = (s: number) => (zProf ? profilBei(zProf.s, zProf.lage, s) : zLage) - zVersatzAlle
   const beob = beobachtungspunkt(zAchse, rand, B, kp, VERLAENGERUNG_M + nah, dSeitlich)
   if (!beob.randGefunden) hinweise.push('Die Zufahrtsachse schneidet den Rand der Vortrittsstrasse nicht: Rand im Abstand der halben Fahrbahn angenommen.')
   // A7: Nullpunkt bzw. D in einer Lücke des AV-Bords (Arm bzw. Zufahrt mit Bord, dort aber «Rand unbekannt»): aus OSM geschätzt; über

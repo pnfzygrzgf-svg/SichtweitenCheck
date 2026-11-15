@@ -65,3 +65,24 @@ describe('Zufahrt im Bogen über die Mündung (Meldung 15.11.2026)', () => {
     expect(e.herleitung?.[0]).toContain('der Form der OSM-Linie entlang')
   })
 })
+
+// Meldungen 15.11.2026 (Bilder des Nutzers): Lilienweg 418725697 «Velo auf dem Trottoir» (Velo gegen die Einbahn, D 0,24 m statt 0,50 m vom
+// Trottoir; 0.9.9: 0,39 m auf dem Trottoir) und Freiburgstrasse 282772935 «Auto etwas auf dem Trottoir» (Knickstück am Anfang der Geraden,
+// Achse an D 0,96 statt 1,39 m vom Bord; 0.9.9 0,60 m weiter vom Bord). Neu: Knickstück weglassen (geradeRichtung) und Mindestabstand an D
+// bei konstruierter Achse (ZUF_RAND_TOL_M, ZUF_RAND_MAX_M). Testdaten wie oben, abgerufen am 15.11.2026.
+describe('Mindestabstand an D und Knickstück am Anfang der Geraden (Meldungen 15.11.2026)', () => {
+  const zufahrtZu = (e: Ergebnis) => (e.annahmen ?? []).join(' ')
+  it('Lilienweg 418725697 (Velo gegen die Einbahn): D 0,50 m vom Trottoir, Achse um 0,26 m vom Rand weg verschoben, erfüllt', () => {
+    const e = rechne(418725697, '35813529:0:1')
+    expect(dist(e.D, [2599229.39, 1199198.85])).toBeLessThan(0.05)
+    expect(dist(e.D, [2599229.15, 1199198.96])).toBeGreaterThan(0.2)            // b36f5c6: 0,24 m vom Trottoir
+    expect(zufahrtZu(e)).toContain('Achse um 0,26 m vom Rand weg verschoben')
+    expect(K(e, 'rechts').status).toBe('erfuellt')
+  })
+  it('Freiburgstrasse 282772935: D 0,27 m neben 0.9.9 (b36f5c6 0,60 m, zum Bord hin), erfüllt', () => {
+    const e = rechne(282772935, '25922829:0:1')
+    expect(dist(e.D, [2598394.46, 1199457.64])).toBeLessThan(0.35)
+    expect(dist(e.D, [2598394.56, 1199457.89])).toBeLessThan(0.05)
+    expect(K(e, 'rechts').status).toBe('erfuellt')
+  })
+})
