@@ -34,7 +34,7 @@ import { armText, nrLage, NR_ABSTAND_M } from './rechner/knoten'
 import { profilLinie, profilWert, INNENRING_AB_M } from './rechner/kreisel'
 import { lageNach, lageText, lageWort } from './rechner/lage'
 import { wgs, lv95, add, dist, dot, sub, einheit, rechts, winkelGrad, type P } from './geo'
-import { querlinie, lageAnAchse, B_INNERORTS_M, FAHRERSITZ_M } from './rechner/beobachtung'
+import { querlinie, lageAnAchse, dGezogen, B_INNERORTS_M, FAHRERSITZ_M } from './rechner/beobachtung'
 import { TUE_BREITE_KURZ, f2 } from './texte'
 import { hindernisRing, artText, quelleText, type Hindernis } from './rechner/hindernisse'
 import type { Vorschlag } from './rechner/vorschlaege'
@@ -307,11 +307,11 @@ export default function Karte(props: {
   onZufahrt: (key: string) => void
   onKlick: (p: P) => void
   onKnotenKlick: (p: P) => void                      // Klick mit einem Werkzeug zum Knoten
-  onD: (p: P) => void                                // D gezogen (D von Hand)
+  onD: (x: { D: P | null; versatz: number | null }) => void   // D gezogen: D von Hand (längs) und Versatz der Zufahrtsachse (seitlich)
   fahrzeugeBearbeiten: boolean                       // Griffe an F_A und F_B zeigen
   halteBearbeiten: boolean                           // Griffe an der Halte- oder Wartelinie zeigen
   onFbRichtung: (richtung: P) => void                // F_B um D gedreht
-  onFbVersatz: (versatz: number) => void             // F_B seitlich verschoben: Zufahrtsachse von Hand
+  onFbVersatz: (versatz: number, D: P | null) => void   // F_B seitlich verschoben: Zufahrtsachse von Hand; D von Hand (längs) mitgeführt
   onFaHand: (r: Richtung, lage: FahrzeugLageHand) => void   // F_A verschoben bzw. gedreht
   onVeloHand: (r: Richtung, versatz: number) => void        // Velo mit Vortritt seitlich verschoben: Veloachse von Hand
   onHaltelinie: (mitte: P, richtung: P) => void      // Halte- oder Wartelinie verschoben bzw. gedreht
@@ -957,12 +957,13 @@ export default function Karte(props: {
     if (fahrzeugeBearbeiten && !aktiv) {
       const seite = dist(e.D, fbA), zeige = vorschauZeichnen(eb.fahrzeug), fbR = einheit(e.fbRichtung)
       const umriss = (r: P, d = e.D) => { const a = add(d, rechts(r), seite); return e.zufahrtVelo ? autoUmriss(...fbVeloLage(a, add(a, r)), VELO_LAENGE_M, VELO_BREITE_M) : autoUmriss(...fbLage(a, add(a, r))) }
-      // Seitlich verschieben nimmt die Zufahrtsachse mit, längs bleibt B (nur der Anteil quer zur Achse zählt); ein D von Hand geht
-      // dabei in den Versatz über. Griff im Heck, damit er D nicht zudeckt
+      // Seitlich verschieben nimmt die Zufahrtsachse mit, längs bleibt B (nur der Anteil quer zur Achse zählt); ein seitlicher Anteil eines
+      // D von Hand geht dabei in den Versatz über, sein Anteil längs bleibt (16.11.2026). Griff im Heck, damit er D nicht zudeckt
       const schiebGriff = add(e.D, fbR, -FB_GRIFF_HINTER_D_M), quer = rechts(lageAnAchse(e.zufahrtAchse, e.D).t)
       const seit = (q: P) => dot(sub(q, schiebGriff), quer)
       griffZeichnen(eb.fahrzeug, schiebGriff, 'schieben', 'F<sub>B</sub> seitlich verschieben (mit der Zufahrtsachse)', q => zeige(umriss(fbR, add(e.D, quer, seit(q)))),
-        q => cb.current.onFbVersatz((e.zufahrtVersatz ?? 0) + e.Dlage.seitlich - (e.zufahrtVelo ? 0 : FAHRERSITZ_M) + seit(q)))
+        q => cb.current.onFbVersatz((e.zufahrtVersatz ?? 0) + e.Dlage.seitlich - (e.zufahrtVelo ? 0 : FAHRERSITZ_M) + seit(q),
+          e.Dhand ? add(e.D, quer, seit(q)) : null))
       griffZeichnen(eb.fahrzeug, add(e.D, fbR, LENKER_VOR_FRONT_M + GRIFF_VOR_FRONT_M), 'drehen', 'F<sub>B</sub> um D drehen',
         q => zeige(umriss(einheit(sub(q, e.D)))), q => cb.current.onFbRichtung(einheit(sub(q, e.D))), e.D)
     }
@@ -971,7 +972,9 @@ export default function Karte(props: {
       icon: L.divIcon({ className: e.Dhand ? 'd-punkt hand' : 'd-punkt', iconSize: [16, 16], html: '<span>D</span>' }) })
       .bindTooltip(e.Dhand ? `Beobachtungspunkt D von Hand<br><i>ziehen: verschieben; im Panel zurücksetzen</i>` :
         `Beobachtungspunkt D (${e.zufahrtVelo ? 'velofahrende Person' : 'Fahrer*innensitz'})<br><i>ziehen: D von Hand</i>`)
-      .on('dragend', (ev: L.LeafletEvent) => { const g = (ev.target as L.Marker).getLatLng(); cb.current.onD(lv95(g.lat, g.lng)) })
+      // seitlicher Anteil in den Versatz der Zufahrtsachse (K wandert mit), längs bleibt D von Hand (dGezogen)
+      .on('dragend', (ev: L.LeafletEvent) => { const g = (ev.target as L.Marker).getLatLng()
+        cb.current.onD(dGezogen(e.zufahrtAchse, lv95(g.lat, g.lng), e.Dvorgabe, e.zufahrtVersatz ?? null, e.zufahrtVelo ? 0 : FAHRERSITZ_M)) })
       .addTo(eb.sicht)
   }, [rechnung, zufahrt, werkzeug, knotenWerkzeug, sicht, fahrzeugeBearbeiten, halteBearbeiten])
 

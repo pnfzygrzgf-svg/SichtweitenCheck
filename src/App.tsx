@@ -2023,9 +2023,9 @@ export default function App({ onStartseite }: { onStartseite?: () => void } = {}
         zufahrtErster={zufahrtErster} zufahrtVorschau={knotenWerkzeug === 'zufahrt' ? zufahrtPreview : null}
         onZufahrtRichtung={p => { if (knotenWerkzeug === 'zufahrt' && zufahrtErster) { setZufahrtArt('gezeichnet'); setZufahrtR(sub(p, zufahrtErster)) } }} zeichnung={zeichnung} bearbeiten={bearbeiten} onKnoten={knotenWaehlen} onZufahrt={zufahrtAusKarte}
         lsa={lsaIds}
-        onKlick={klick} onKnotenKlick={knotenKlick} onD={p => setEingaben(e => ({ ...e, D: cm(p) }))}
+        onKlick={klick} onKnotenKlick={knotenKlick} onD={x => setEingaben(e => ({ ...e, D: x.D ? cm(x.D) : null, zufahrtVersatz: x.versatz }))}
         fahrzeugeBearbeiten={fahrzeugeBearbeiten} halteBearbeiten={halteBearbeiten} onFbRichtung={r => setEingaben(e => ({ ...e, fbRichtung: vektor(r) }))}
-        onFbVersatz={v => { const x = Math.round(v * 100) / 100; setEingaben(e => ({ ...e, D: null, zufahrtVersatz: Math.abs(x) < 0.05 ? null : x })) }}
+        onFbVersatz={(v, d) => { const x = Math.round(v * 100) / 100; setEingaben(e => ({ ...e, D: d ? cm(d) : null, zufahrtVersatz: Math.abs(x) < 0.05 ? null : x })) }}
         onVeloHand={(r, v) => { const x = Math.round(v * 100) / 100; setEingaben(e => ({ ...e, veloHand: { links: e.veloHand?.links ?? null, rechts: e.veloHand?.rechts ?? null,
           [r]: Math.abs(x) < 0.05 ? null : x } })) }}
         onFaHand={(r, l) => setEingaben(e => ({ ...e, faHand: { links: e.faHand?.links ?? null, rechts: e.faHand?.rechts ?? null,

@@ -80,6 +80,24 @@ export function lageAnAchse(zAchse: P[], p: P): { s: number; fuss: P; t: P; seit
   return { s: l.s, fuss: l.p, t: tn, seitlich: -Math.sign(kreuz(tn, sub(p, l.p))) * dist(p, l.p) }
 }
 
+/** D von Hand gezogen (16.11.2026): unter dieser seitlichen bzw. längs gerichteten Abweichung zählt sie nicht */
+export const D_ZIEHEN_TOL_M = 0.05
+/** weiter als so viel neben der Achse bleibt D von Hand ohne Versatz der Achse (D bewusst abseits, z. B. auf einem anderen Streifen) */
+export const D_ZIEHEN_QUER_MAX_M = 4
+
+/** D auf der Karte gezogen (Entscheid Nutzer 16.11.2026): der seitliche Anteil zur Zufahrtsachse geht in den Versatz der Achse (sie wandert
+ *  parallel, K mit), der Anteil längs bleibt als D von Hand. zAchse ist die angezeigte Achse (mit Versatz), dVorgabe das gerechnete D,
+ *  dSeitlich der Abstand des Auges von der Achse (Fahrer*innensitz bzw. 0 beim Velo). -> neues D von Hand (null: wie gerechnet) und
+ *  Versatz (null: ohne). Liegt p mehr als D_ZIEHEN_QUER_MAX_M neben der Achse, nur D von Hand wie bisher */
+export function dGezogen(zAchse: P[], p: P, dVorgabe: P, versatz: number | null, dSeitlich: number): { D: P | null; versatz: number | null } {
+  const l = lageAnAchse(zAchse, p)
+  const quer = l.seitlich - dSeitlich
+  if (Math.abs(quer) > D_ZIEHEN_QUER_MAX_M) return { D: p, versatz }
+  const v = (versatz ?? 0) + (Math.abs(quer) >= D_ZIEHEN_TOL_M ? quer : 0)
+  const laengsGleich = Math.abs(l.s - lageAnAchse(zAchse, dVorgabe).s) < D_ZIEHEN_TOL_M
+  return { D: laengsGleich ? null : p, versatz: Math.abs(v) < D_ZIEHEN_TOL_M ? null : Math.round(v * 100) / 100 }
+}
+
 /** Trottoir an der Zufahrt: Suche des ersten Trottoir-Punkts ab TROTTOIR_VON_M bis TROTTOIR_BIS_M um die Kante, Trottoir bis
  *  höchstens TROTTOIR_MAX_M hinter der Kante, Lücken bis TROTTOIR_LUECKE_M überbrückt (Schritt TROTTOIR_SCHRITT_M) */
 export const TROTTOIR_VON_M = -0.5
