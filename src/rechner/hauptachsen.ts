@@ -483,6 +483,28 @@ function muendungAmAnfang(bord: ArmBord, seite: Seite): number {
  * OSM-Linie die Schräge, und D wanderte mit 0,5 m OSM-Versatz um 0,68 m. Gegenbeispiel 568814986 (Zufahrt 135171872): rechts mündet der
  * Westarm, die Strasse biegt nach Süden; gerade verlängert läge D 28 m daneben.
  */
+/** Annahme (Bildprüfung 15.11.2026, Regel R1 der Zweitprüfung; Wohlenstrasse 282773673): so viel darf sich die gerade verlängerte Achse
+ *  dem gemessenen linken Bord zum Knoten hin nähern. An den 220 Vergleichsknoten sonst höchstens 0,17 m, an der Wohlenstrasse 0,52 m (der
+ *  rechte Bord läuft dort 6° schräg, die Gerade trägt das bis in den Gegenstreifen) */
+export const ZUF_LINKS_NAEHER_MAX_M = 0.35
+/** Mindestzahl gemessener Stationen des linken Bords auf der konstruierten Strecke für die Prüfung */
+const ZUF_LINKS_MIN_STATIONEN = 3
+// Abstand von p zur Geraden durch die ersten beiden Punkte der Linie (die Achse ist über die Mündung gerade verlängert; die Linie selbst
+// beginnt erst am Ende der Verlängerung)
+function abstandZurGeraden(linie: readonly P[], p: P): number {
+  const d = einheit(sub(linie[1], linie[0]))
+  return Math.abs(dot(sub(p, linie[0]), links(d)))
+}
+/** R1: Der gemessene linke Bord (Seite «rechts» des Querschnitts) auf der konstruierten Strecke 0 bis bis widerspricht der Geraden, wenn sich
+ *  die Achse ihm zum Knoten hin um mehr als ZUF_LINKS_NAEHER_MAX_M nähert (Abstand an der fernsten Station gegen den kleinsten davor) */
+function linkerBordWiderspricht(linie: readonly P[], bord: ArmBord, qs: Querschnitt, bis: number): boolean {
+  if (!qs.bordSeiten?.rechts) return false
+  const a: number[] = []
+  for (let s = 0; s <= bis + 1e-9; s++) { const l = bord.fuehrung('rechts', s); if (l) a.push(abstandZurGeraden(linie, l.p)) }
+  if (a.length < ZUF_LINKS_MIN_STATIONEN) return false
+  return a[a.length - 1] - Math.min(...a.slice(0, -1)) > ZUF_LINKS_NAEHER_MAX_M
+}
+
 export function zufahrtAmBord(mittellinie: P[], qs: Querschnitt, abstand: number): ZufahrtAmBord {
   const entlang = amRand(mittellinie, qs, 'links', () => abstand)
   const bord = qs.bord && qs.bordSeiten?.links ? qs.bord : null
@@ -502,7 +524,8 @@ export function zufahrtAmBord(mittellinie: P[], qs: Querschnitt, abstand: number
   // Ausrundung) selbst gerade läuft (geradeZumKnoten); geprüft wird das Ergebnis, die Ausrundung kann die Richtung nach der Mündung noch
   // richtigstellen (7209686: Mündung bis 2,1 m in der Ausrundung, Gerade ab 12,1 m)
   const mit = rest.length >= 2 ? ohneAusrundung({ linie: rest, verlaengerungBis: bis }, mittellinie) : null
-  if (mit && (mit.geradeAb || mit.verlaengerungBis) && geradeZumKnoten(mit.linie, mittellinie, mit.geradeAb || mit.verlaengerungBis)) return mit
+  if (mit && (mit.geradeAb || mit.verlaengerungBis) && geradeZumKnoten(mit.linie, mittellinie, mit.geradeAb || mit.verlaengerungBis)
+    && !linkerBordWiderspricht(mit.linie, bord, qs, mit.geradeAb || mit.verlaengerungBis)) return mit
   // Die Zufahrt biegt über die Mündung: die Achse folgt dort der Form der Mittellinie (OSM) im Abstand, den sie am ersten Bordpunkt nach der
   // Mündung hat (osmBis). Die Lage kommt so aus dem Bord und nicht aus dem OSM-Knoten: die Schräge des Bausteins zum Achsanfang verschob D an
   // der Gutenbergstrasse 282774210 mit 0,5 m OSM-Versatz um 1,5 m, so 0,2 m (0.9.9 ebenfalls 0,2 m); D 1,6 m, K 2,0 m neben 0.9.9

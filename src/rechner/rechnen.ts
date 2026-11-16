@@ -340,14 +340,38 @@ export const FOLGE_RADIUS_M = 8
  * anschliessenden Wegs, seitlich so weit versetzt wie am Armende (links von ml positiv), die Ecke mit FOLGE_RADIUS_M ausgerundet
  * (quadratische Kurve über den Schnitt der beiden Richtungen). Ohne folge unverändert (gerade verlängert wie bisher).
  */
-export function mitFolge(linie: P[], ml: P[], ende: ArmEnde | null): P[] {
+/** Annahme (Nebenbefund des Nutzers 16.11.2026, Knoten 308075535): Länge des anschliessenden Wegs, auf der die versetzte Fahrlinie auf der
+ *  AV-Fahrbahn liegen muss, und der Suchbereich für einen anderen Versatz */
+export const FOLGE_PRUEF_M = 30
+const FOLGE_SUCHE_M = 8, FOLGE_SCHRITT_M = 0.25, FOLGE_ANTEIL_MIN = 0.8
+/** Rand für mitFolge: auf(p) = Punkt auf der AV-Fahrbahn; abstand = Abstand der Linie vom rechten Rand des Verkehrs zum Knoten (links von
+ *  der Laufrichtung des Wegs) */
+export interface FolgeRand { auf: (p: P) => boolean; abstand: number }
+/** Versatz des anschliessenden Wegs: off, wenn die Linie dort auf der Fahrbahn liegt (mit abstand zum Rand links); sonst der nächste Versatz
+ *  im Suchbereich, für den das gilt; findet sich keiner (Weg ohne AV-Fahrbahn), bleibt off */
+export function folgeVersatz(folge: P[], off: number, rand: FolgeRand): number {
+  const L = Math.min(FOLGE_PRUEF_M, streckeLaenge(folge))
+  const ab: number[] = []
+  for (let s = 0; s <= L + 1e-9; s += 1) ab.push(s)
+  const sp = punkteAufSpur(folge, ab)
+  const ok = (o: number) => sp.filter(([q, t]) => { const p = add(q, links(t), o); return rand.auf(p) && rand.auf(add(p, links(t), rand.abstand)) })
+    .length >= FOLGE_ANTEIL_MIN * sp.length
+  if (!sp.length || ok(off)) return off
+  for (let d = FOLGE_SCHRITT_M; d <= FOLGE_SUCHE_M + 1e-9; d += FOLGE_SCHRITT_M)
+    for (const o of [off - d, off + d]) if (ok(o)) return o
+  return off
+}
+export function mitFolge(linie: P[], ml: P[], ende: ArmEnde | null, rand?: FolgeRand): P[] {
   const folge = ende?.folge
   if (!ende || !folge || folge.length < 2 || linie.length < 2 || ml.length < 2) return linie
   const st = linie.map(p => lot(ml, p).s)
   const iE = st.findIndex(s => s >= ende.geradeAb - 1e-6)
   if (iE <= 0) return linie
   const [[pe, te]] = punkteAufSpur(ml, [ende.geradeAb])
-  const off = (linie[iE][0] - pe[0]) * links(te)[0] + (linie[iE][1] - pe[1]) * links(te)[1]
+  const off0 = (linie[iE][0] - pe[0]) * links(te)[0] + (linie[iE][1] - pe[1]) * links(te)[1]
+  // Knoten 308075535 (Bild des Nutzers): der Arm läuft in OSM schräg über einen Vorplatz zum nächsten Knoten, der Versatz am Armende (3–4 m
+  // zur OSM-Linie) legte die Fahrlinie auf dem anschliessenden Weg in die Gartenanlage neben der Strasse
+  const off = rand ? folgeVersatz(folge, off0, rand) : off0
   const fv = versetzt(folge, off)
   const R = Math.min(FOLGE_RADIUS_M, ende.geradeAb / 2)
   const vorher = linie.slice(0, st.findIndex(s => s > ende.geradeAb - R - 1e-6))
@@ -370,14 +394,14 @@ export function mitFolge(linie: P[], ml: P[], ende: ArmEnde | null): P[] {
 /** Schnitt der Zufahrtsachse (K bzw. Anfang) auf der geraden Linie; die Folge hinter dem Armende (mitFolge) nur, wenn der Schnitt vor
  *  der Ausrundung liegt (eine Zufahrt fast parallel zur Vortrittsstrasse schnitte sonst den anschliessenden Weg: Schwarzenburgstrasse
  *  568814986, Zufahrt 135171872:3:-1); sonst bleibt die Linie gerade wie bisher */
-function mitFolgeAbK(gerade: P[], ml: P[], ende: ArmEnde | null, zAchse: P[], kp: P): { linie: P[]; x: ReturnType<typeof schnittBei> } {
+function mitFolgeAbK(gerade: P[], ml: P[], ende: ArmEnde | null, zAchse: P[], kp: P, rand?: FolgeRand): { linie: P[]; x: ReturnType<typeof schnittBei> } {
   const x = schnittBei(zAchse, gerade, kp)
   if (!ende?.folge || ml.length < 2) return { linie: gerade, x }
   const sK = x ? x.sb : lot(gerade, kp).s
   // Codeprüfung 16.11.2026 (SC3): derselbe Radius wie in mitFolge (bei Armenden unter 16 m kleiner), sonst galt K bei kurzen Armen als
   // hinter der Ausrundung und die Linie blieb gerade
   const sEcke = lot(gerade, punkteAufSpur(ml, [Math.max(0, ende.geradeAb - Math.min(FOLGE_RADIUS_M, ende.geradeAb / 2))])[0][0]).s
-  return { linie: sK < sEcke ? mitFolge(gerade, ml, ende) : gerade, x }
+  return { linie: sK < sEcke ? mitFolge(gerade, ml, ende, rand) : gerade, x }
 }
 /** Strassenname mit Artikel im Dativ («mit der Weissensteinstrasse»), ohne Artikel bei unbekannter Endung */
 const mitArtikel = (name: string): string =>
@@ -754,7 +778,7 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   const [r0, r1] = randTeile
   // Bildprüfung 15.11.2026: liegt die Kurve weiter als RAND_NEBEN_FAHRBAHN_MAX_M neben der AV-Strassenfläche, gilt der Rand wie ohne
   // Anschlusspunkte (Beispiel Turnierstrasse 715713203: Anschlusspunkt am Waldrand hinter einem Waldweg)
-  const durch = !rvRand && r0.anker && r1.anker ? randDurchKnoten(r0.linie, r0.anker, r1.linie, r1.anker) : null
+  const durch = !rvRand && !gegenArm && r0.anker && r1.anker ? randDurchKnoten(r0.linie, r0.anker, r1.linie, r1.anker) : null
   const durchNeben = durch ? kurveNebenFahrbahn(durch, r0.anker!, r1.anker!, q => fahrbahn.abstand(q)) : 0
   const mitKurve = !!durch && durchNeben <= RAND_NEBEN_FAHRBAHN_MAX_M
   const rand = rvRand ?? (mitKurve ? durch! : [...[...r0.linie].reverse(), ...r1.linie])
@@ -1919,7 +1943,8 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
   const faG = faVersetzt ? versetzt(faGerade, handVersatz) : faGerade
   const randVorgabe = D_MFZ_M + ps.abzug + veloAbzug
   const abText = vs.ab ? `; ab der Teilung der Fahrbahn nach ${Math.round(vs.ab.s)} m ${VELOFUEHRUNG_TEXT[vs.ab.fuehrung]} (${vs.ab.quelle})` : ''
-  const { linie: fa, x } = mitFolgeAbK(faG, ml, ende, zAchse, kp)
+  const aufFb = (p: P) => k.fahrbahn.enthaelt(p)
+  const { linie: fa, x } = mitFolgeAbK(faG, ml, ende, zAchse, kp, { auf: aufFb, abstand: randVorgabe })
   // SC3: «folgt» im Hinweis nur, wenn die Fahrlinie dem anschliessenden Weg tatsächlich folgt
   const endeText = ende && fa === faG && ende.folgt ? { ...ende, folgt: null } : ende
   let sK: number
@@ -1977,7 +2002,8 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
     // Veloachse von Hand (Korrektur, z. B. Parkfeld oder Rand falsch erkannt): parallel versetzt, positiv weg vom rechten Rand. ml läuft vom
     // Knoten weg, der rechte Rand dieses Verkehrs liegt links von ml: weg vom Rand = nach rechts von ml = negativer Versatz
     const vVersatz = veloHand !== null && Math.abs(veloHand) >= VELO_HAND_MIN_M ? veloHand : 0
-    const { linie: va, x: xv } = mitFolgeAbK(vVersatz ? versetzt(vaBerechnet, -vVersatz) : vaBerechnet, ml, ende, zAchse, kp)
+    const { linie: va, x: xv } = mitFolgeAbK(vVersatz ? versetzt(vaBerechnet, -vVersatz) : vaBerechnet, ml, ende, zAchse, kp,
+      vomRand !== null && !vVersatz ? { auf: aufFb, abstand: Math.max(0, vomRand - 0.25) } : undefined)
     const randAbstandBerechnet = qs.links - versatz
     const achseV = abBogen(va, xv ? xv.sb : lot(va, kp).s)
     // zulässige Höchstgeschwindigkeit: signalisiert von Hand bzw. OSM (V85, VP und fahrbares Tempo ändern die Zeile nicht)
