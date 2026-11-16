@@ -100,7 +100,7 @@ import { B_INNERORTS_M, B_AUSSERORTS_M, istAusserorts, beobachtungsdistanz, beob
   FAHRERSITZ_M } from './beobachtung'
 import { sichtEntlang, sichtdreieck, verdecktVoll, PALISADE_MIN_M, type Verdeckend } from './sicht'
 import { PW_LAENGE_M } from './fahrzeug'
-import { veloSichtweite, trottoirSichtweite, radwegLinien, radwegNeben, veloVorgabe, veloStreifenKernfahrbahn, trottoirNeben, richtungsAenderung, KURVE_GRAD,
+import { veloSichtweite, trottoirSichtweite, radwegLinien, radwegNeben, veloVorgabe, veloStreifenKernfahrbahn, veloStreifenMitte, trottoirNeben, richtungsAenderung, KURVE_GRAD,
   D_VELO_M, RADSTREIFEN_M, RADWEG_BREITE_M, RADWEG_NAH_M, VELOFUEHRUNG_TEXT, TAB2, TROTTOIR_NEIGUNG_AUSLEGUNG, type RadwegLinie, type RadwegLage,
   type Velofuehrung } from './velo'
 import { rechterArm, rechteArme, linkerArm, RECHTS_MIN_GRAD, zustandAbb6, rvMindest, sichtfeldEng, RV_TEMPO, RV_B_M, RV_A_M, RV_A_MIN_M, RV_ZIEL_M, SCHMAL_M,
@@ -158,6 +158,8 @@ export const ZUF_RAND_TOL_M = 0.1
 /** Annahme dazu: nur bis zu diesem Fehlbetrag; ein grösserer zeigt einen anderen Rand an (z. B. Verkehrsinsel in der Zufahrt, Schwarztorstrasse
  *  31412304, Zufahrt 443675321: 2,62 m, der vorgesehene Abstand ist dort an der ganzen Breite neben der Insel gemessen) und bleibt */
 export const ZUF_RAND_MAX_M = 1.0
+/** Codeprüfung 16.11.2026 (SC5): so nah muss eine Fahr- bzw. Veloachse dem Armende kommen, damit A «über dem Ende» liegen kann */
+export const ENDE_FANG_M = 10
 /** nächstliegender Rand: so weit entlang der Arme gezeichnet */
 const RAND_LAENGE_M = 60
 /** Veloachse von Hand: Versatz ab diesem Wert zählt (darunter Ziehungenauigkeit) */
@@ -372,7 +374,9 @@ function mitFolgeAbK(gerade: P[], ml: P[], ende: ArmEnde | null, zAchse: P[], kp
   const x = schnittBei(zAchse, gerade, kp)
   if (!ende?.folge || ml.length < 2) return { linie: gerade, x }
   const sK = x ? x.sb : lot(gerade, kp).s
-  const sEcke = lot(gerade, punkteAufSpur(ml, [Math.max(0, ende.geradeAb - FOLGE_RADIUS_M)])[0][0]).s
+  // Codeprüfung 16.11.2026 (SC3): derselbe Radius wie in mitFolge (bei Armenden unter 16 m kleiner), sonst galt K bei kurzen Armen als
+  // hinter der Ausrundung und die Linie blieb gerade
+  const sEcke = lot(gerade, punkteAufSpur(ml, [Math.max(0, ende.geradeAb - Math.min(FOLGE_RADIUS_M, ende.geradeAb / 2))])[0][0]).s
   return { linie: sK < sEcke ? mitFolge(gerade, ml, ende) : gerade, x }
 }
 /** Strassenname mit Artikel im Dativ («mit der Weissensteinstrasse»), ohne Artikel bei unbekannter Endung */
@@ -898,7 +902,10 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // D auf dem Velostreifen am Waldrand). Nicht beim Velo gegen die Einbahn (dort wartet kein Auto) und nicht bei einer Kernfahrbahn
   // (veloStreifenKernfahrbahn: Autos befahren den Streifen)
   const [zVeloF, zVeloQ] = zVeloGegen ? ['kein', ''] : veloVorgabe(netz.w(zArm.wid).t, zArm.hw, zArm.sd > 0, null)
-  const zVeloR = zVeloF === 'radstreifen' && !veloStreifenKernfahrbahn(netz.w(zArm.wid).t, zArm.sd > 0) ? RADSTREIFEN_M : 0
+  // Codeprüfung 16.11.2026 (SC9): nicht bei einem Velostreifen in Mittellage (cycleway:lanes, Streifen nicht ganz rechts; Bremgartenstrasse
+  // 255758436) und nicht bei einer Einbahn vom Knoten weg ohne Verkehr zum Knoten (dort zählt cycleway=lane für die andere Richtung)
+  const zVeloR = zVeloF === 'radstreifen' && zArm.zufluss && !veloStreifenKernfahrbahn(netz.w(zArm.wid).t, zArm.sd > 0) &&
+    !veloStreifenMitte(netz.w(zArm.wid).t, zArm.sd > 0) ? RADSTREIFEN_M : 0
   const zVeloText = zVeloR ? `; Velostreifen rechts ${f2(zVeloR)} m abgezogen (Annahme, ${zVeloQ})` : ''
   const zAbzug: AbzugQuelle | null = zParkR.abzug || zParkL.abzug || zVeloR ?
     () => ({ r: { park: zParkR.abzug, velo: zVeloR }, l: { park: zParkL.abzug, velo: 0 } }) : null
@@ -1028,15 +1035,18 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
   // ohne Schnitt mit dem Rand: Rand im Abstand nah vom Knoten (Verlängerung plus halbe Fahrbahn auf der Zufahrtsachse)
   // D am Fahrer*innensitz links der Achse; ein Velo (E4, Velo gegen die Einbahn) auf der Achse
   const dSeitlich = zufahrtVelo ? 0 : FAHRERSITZ_M
-  // Mindestabstand an D (ZUF_RAND_TOL_M): nur bei einer über die Mündung konstruierten Achse und ohne Versatz von Hand. Gemessen senkrecht
-  // zur Achse an D bis zum AV-Fahrbahnrand rechts (Fahrbahn.sehne; negativ, wenn D ausserhalb liegt)
+  // Mindestabstand an D (ZUF_RAND_TOL_M): nur bei einer über die Mündung konstruierten Achse. Gemessen senkrecht zur Achse an D bis zum
+  // AV-Fahrbahnrand rechts (Fahrbahn.sehne; negativ, wenn D ausserhalb liegt). Codeprüfung 16.11.2026: an der berechneten Achse, auch mit
+  // Versatz von Hand, der dazukommt (SC2: die Karte rechnet den Versatz ab der angezeigten Lage, sonst sprang D beim ersten Ziehen um die
+  // automatische Verschiebung zurück); ohne Obergrenze, wenn die Achse an D ausserhalb der Fahrbahn liegt (SC1, Kehrgasse 3522071543:
+  // Fehlbetrag 1,84 m, D auf dem Trottoir; die Insel Schwarztorstrasse 31412304 liegt mit +0,05 m innerhalb und behält die Grenze)
   let zVersatzRand = 0
-  if (!zVersatz && zAm && zAbstand !== null && (zAm.verlaengerungBis || zAm.geradeAb || zAm.osmBis)) {
+  if (zAm && zAbstand !== null && (zAm.verlaengerungBis || zAm.geradeAb || zAm.osmBis)) {
     const b0 = beobachtungspunkt(zAchseBerechnet, rand, B, kp, VERLAENGERUNG_M + nah, dSeitlich)
     const lt = lot(zAchseBerechnet, b0.Dachse), L0 = streckeLaenge(zAchseBerechnet)
     const q = punkteAufSpur(zAchseBerechnet, [Math.max(0, lt.s - 0.5), Math.min(L0, lt.s + 0.5)])
     const sh = q.length === 2 ? fahrbahn.sehne(b0.Dachse, links(einheit(sub(q[1][0], q[0][0])))) : null
-    if (sh && zAbstand - sh[0] > ZUF_RAND_TOL_M && zAbstand - sh[0] <= ZUF_RAND_MAX_M) {
+    if (sh && zAbstand - sh[0] > ZUF_RAND_TOL_M && (zAbstand - sh[0] <= ZUF_RAND_MAX_M || sh[0] < 0)) {
       zVersatzRand = zAbstand - sh[0]
       an.wartend.push(`An D liegt der AV-Fahrbahnrand rechts ${f2(sh[0])} m von der Achse statt ${f2(zAbstand)} m (Achse über die Mündung ` +
         `konstruiert): Achse um ${f2(zVersatzRand)} m vom Rand weg verschoben (Annahme: der vorgesehene Abstand gilt auch an D).`)
@@ -1056,8 +1066,9 @@ function rechneZufahrt(k: Kontext, info: KnotenInfo, zArm: ArmInfo, vorgeschlage
     if (qs.bord && randOhneBord(qs, randTeile[j].seite, Math.round(lot(ml, beob.rand).s), Math.round(lot(ml, beob.rand).s)) > 0)
       hinweise.push(`Rand der Vortrittsstrasse (${armText(haupt[j].arm)}) an der Zufahrt ohne AV-Bord (Rand unbekannt): Nullpunkt aus OSM geschätzt.`)
   }
-  // 3A: D vor dem ersten Bordpunkt nach der Mündung liegt auf der geraden Verlängerung (AV), nicht in einer Lücke
-  if (zAm && zQs && lot(zMl, beob.Dachse).s >= zAm.verlaengerungBis - 0.5 &&
+  // 3A: D vor dem ersten Bordpunkt nach der Mündung liegt auf der geraden Verlängerung (AV), nicht in einer Lücke; ebenso vor dem Ende der
+  // Ausrundung (Codeprüfung 16.11.2026, SC10: Schwarztorstrasse 132629229, D bei 5,8 m auf der Geraden bis 8 m)
+  if (zAm && zQs && lot(zMl, beob.Dachse).s >= Math.max(zAm.verlaengerungBis, zAm.geradeAb) - 0.5 &&
     randOhneBord(zQs, 'links', Math.round(lot(zMl, beob.Dachse).s), Math.round(lot(zMl, beob.Dachse).s)) > 0)
     hinweise.push('Rand der Zufahrt bei D ohne AV-Bord (Rand unbekannt): Achse des Zufahrtsstreifens dort aus OSM geschätzt.')
   // Trottoir zwischen Zufahrt und Vortrittsstrasse (AV): F_B wartet vor dem Trottoir, ausser es ist frei von Hindernissen
@@ -1909,6 +1920,8 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
   const randVorgabe = D_MFZ_M + ps.abzug + veloAbzug
   const abText = vs.ab ? `; ab der Teilung der Fahrbahn nach ${Math.round(vs.ab.s)} m ${VELOFUEHRUNG_TEXT[vs.ab.fuehrung]} (${vs.ab.quelle})` : ''
   const { linie: fa, x } = mitFolgeAbK(faG, ml, ende, zAchse, kp)
+  // SC3: «folgt» im Hinweis nur, wenn die Fahrlinie dem anschliessenden Weg tatsächlich folgt
+  const endeText = ende && fa === faG && ende.folgt ? { ...ende, folgt: null } : ende
   let sK: number
   if (x) sK = x.sb
   else { sK = lot(fa, kp).s; herleitungR.push('Kein Schnitt der Zufahrtsachse mit der Fahrstreifenachse: K als Lot vom Knoten.') }
@@ -1986,6 +1999,8 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
   // Beispiel Knoten 132629283: liegt der Zielpunkt bei A (Auto bzw. Velo; der Überholfall hat dasselbe A wie das Auto) auf dem
   // gerade verlängerten Stück der Mittellinie, Hinweis ohne Statuswirkung
   // (seit 14.11.2026 entlang der Linie bis zu ihrem Punkt am Armende: die Fahrlinie kann dort in den anschliessenden Weg abbiegen)
+  // Codeprüfung 16.11.2026 (SC5): erreicht die Linie das Armende nicht (nächster Punkt weiter als ENDE_FANG_M, z. B. die auf sMax gekürzte
+  // Veloachse an einer gekrümmten Strasse), ist kein A über dem Ende (Terrassenweg 261013428: nächster Punkt 62 m vom Armende)
   const ueberEnde = (linie: P[], s: number) => {
     if (!ende || linie.length < 2 || ml.length < 2) return false
     const [[pe]] = punkteAufSpur(ml, [ende.geradeAb])
@@ -1995,10 +2010,11 @@ function richtungRechnen(k: Kontext, richtung: Richtung, lage: Lage, a: ArmInfo,
       const d = dist(linie[i], pe)
       if (d < best) { best = d; sEnde = acc }
     }
+    if (best > ENDE_FANG_M) return false
     return s > sEnde + 1e-6
   }
   const endeHinweis = (velo: VeloErgebnis | null, autoA: number | null) =>
-    ende && ((autoA !== null && ueberEnde(achse, autoA)) || (velo && ueberEnde(velo.achse, velo.A))) ? [armEndeText(a, ende)] : []
+    endeText && ((autoA !== null && ueberEnde(achse, autoA)) || (velo && ueberEnde(velo.achse, velo.A))) ? [armEndeText(a, endeText)] : []
   if (!a.zufluss || rvGrund) {
     // ohne Motorfahrzeuge von dieser Seite; mit Velo gegen die Einbahn die Velo-Prüfung, Profil der Neigung auf der Veloachse
     const velo = nurVelo ? veloRechnen() : null

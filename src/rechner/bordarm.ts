@@ -32,6 +32,9 @@ export const BORD_SEHNE_M = 1
 export const BORD_RICHTUNG_M = 10
 /** Annahme: die Sehne der Armrichtung je Seite ist mindestens so lang, sonst gilt diese Seite nicht */
 export const BORD_RICHTUNG_MIN_M = 4
+/** Annahme (Codeprüfung 16.11.2026, SC4): am Anfang der Führung gehört ein Stück, das mehr als so viel von der Richtung danach abweicht,
+ *  zur Ausrundung und zählt für die Armrichtung nicht */
+export const BORD_RICHTUNG_AUSRUNDUNG_GRAD = 5
 /** Annahme: ein OSM-Knoten höchstens so weit neben der Linie des Arms liegt an diesem Arm; ein Weg dort zählt als Abzweigung, sobald er
  *  sich weiter als so weit von der Linie entfernt */
 export const ABZWEIG_NAH_M = 5
@@ -249,11 +252,20 @@ function armBordRechnen(av: readonly AvFlaeche[], achse: readonly P[], s0: numbe
   const richtung = (): P | null => {
     let summe: P = [0, 0], n = 0
     for (const seite of ['links', 'rechts'] as const) {
-      // Stationen 0 … BORD_RICHTUNG_M mit Führungslinie, ohne Trottoirnase (sie verschwenkt die Sehne)
+      // Stationen ab dem Knoten mit Führungslinie über BORD_RICHTUNG_M, ohne Trottoirnase (sie verschwenkt die Sehne). Codeprüfung
+      // 16.11.2026 (SC4): nur gemessener Bord (Art «normal»), nicht die konstruierte Führung über die Mündung, und ohne die Ausrundung am
+      // Anfang; dafür bis 2 × BORD_RICHTUNG_M weit (Güterstrasse 721154557: Führung 6–10 m nur über die Mündung, Winkel 124° statt rund 85°)
       const pts: P[] = []
-      for (let s = 0; s <= Math.min(BORD_RICHTUNG_M, L) + 1e-9; s += 1) {
+      for (let s = 0; s <= Math.min(2 * BORD_RICHTUNG_M, L) + 1e-9; s += 1) {
+        if (pts.length >= 2 && dist(pts[0], pts[pts.length - 1]) >= BORD_RICHTUNG_M) break
         const f = fuehrung(seite, s)
-        if (f && qsBei(s)[seite].art !== 'nase') pts.push(f.p)
+        if (f && qsBei(s)[seite].art === 'normal') pts.push(f.p)
+      }
+      const geradeCos = Math.cos(BORD_RICHTUNG_AUSRUNDUNG_GRAD * Math.PI / 180)
+      while (pts.length > 3) {
+        const d0 = einheit(sub(pts[1], pts[0])), d1 = einheit(sub(pts[pts.length - 1], pts[1]))
+        if (d0[0] * d1[0] + d0[1] * d1[1] >= geradeCos) break
+        pts.shift()
       }
       if (pts.length < 2 || dist(pts[0], pts[pts.length - 1]) < BORD_RICHTUNG_MIN_M) continue
       summe = add(summe, einheit(sub(pts[pts.length - 1], pts[0])))

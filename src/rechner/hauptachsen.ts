@@ -420,6 +420,9 @@ export function geradeAbAnfang(linie: P[]): number {
  *  Richtung, nicht die Lage): an der Rosenbühlgasse 2960338314 (Zufahrt 561808255) weitet sich die Gasse trichterförmig, der gerade Bordteil
  *  dahinter liegt 16° schräg zur Gasse, D läge am Gegenrand. Der andere Bord taugt dafür nicht: neben einer Insel (2860577444) liegt er 17°
  *  schräg */
+/** Annahme (Codeprüfung 16.11.2026, SC1): so weit darf die Parallele zum Bord vor dem geraden Teil innerhalb der Geraden liegen, damit die
+ *  Ausrundung noch gerade überfahren wird (Messrauschen der AV); mehr ist eine Trottoirnase */
+export const ZUF_NASE_TOL_M = 0.2
 function ohneAusrundung(z: { linie: P[]; verlaengerungBis: number }, mittellinie: P[]): ZufahrtAmBord {
   const ohne = geradeRichtung({ ...z, geradeAb: 0 })
   const g = geradeAbAnfang(z.linie)
@@ -427,6 +430,17 @@ function ohneAusrundung(z: { linie: P[]; verlaengerungBis: number }, mittellinie
   const s0 = z.verlaengerungBis + g
   const dz = richtungZwischen(z.linie, g, g + ZUF_REFERENZ_M), dm = richtungZwischen(mittellinie, s0, s0 + ZUF_REFERENZ_M)
   if (!dz || !dm || dz[0] * dm[0] + dz[1] * dm[1] < Math.cos(ZUF_PARALLEL_GRAD * Math.PI / 180)) return ohne
+  // Codeprüfung 16.11.2026 (SC1): nur eine Ausrundung nach aussen (Eckausrundung) wird gerade überfahren. Liegt die Parallele zum Bord vor
+  // dem geraden Teil mehr als ZUF_NASE_TOL_M innerhalb der Geraden (Trottoirnase vor der Mündung), führte die Gerade durch die Nase und
+  // Achse bzw. D lagen auf dem Trottoir (Kehrgasse 3522071543; konstruiert Nase 1,2–1,5 m: 0,25–0,64 m auf dem Trottoir)
+  const qg = punkteAufSpur(z.linie, [g])
+  if (qg.length) {
+    const nAussen = links(dz)
+    for (let s = 0; s < g; s += 0.5) {
+      const q = punkteAufSpur(z.linie, [s])
+      if (q.length && dot(sub(q[0][0], qg[0][0]), nAussen) < -ZUF_NASE_TOL_M) return ohne
+    }
+  }
   const linie = abBogen(z.linie, g)
   if (linie.length < 2) return ohne
   const mit = geradeRichtung({ linie, verlaengerungBis: z.verlaengerungBis, geradeAb: s0 })

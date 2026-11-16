@@ -48,6 +48,8 @@ const RADWEG_MIN_TREFFER = 3
  *  vom Knoten oder seine Linie kreuzt die Achse der Zufahrt auf deren ersten RADWEG_ZUFAHRT_M (grosser Knoten: Ostring 270961529, Radweg
  *  vor der Zufahrt 17,5 m vom OSM-Knoten). Ein Radweg, der erst weiter weg neben der Strasse liegt (Eigerplatz 28–51 m), gilt nicht */
 export const RADWEG_BIS_KNOTEN_M = 16
+/** Codeprüfung 16.11.2026 (SC6): Radwege mit Endpunkten höchstens so weit auseinander schliessen aneinander an (ein Radweg) */
+export const RADWEG_ANSCHLUSS_M = 0.5
 export const RADWEG_ZUFAHRT_M = 40
 
 // ---------------------------------------------------------------- Tab. 3 und Tab. 2
@@ -138,6 +140,16 @@ export function radwegNeben(ml: P[], qsLinks: number, qsRechts: number, radwege:
   const ab: number[] = []
   for (let s = QUER_VON_M; s <= QUER_BIS_M + 1e-9; s += QUER_SCHRITT_M) ab.push(s)
   const pkte = punkteAufSpur(ml, ab)
+  // Codeprüfung 16.11.2026 (SC6): aneinander anschliessende Radwege (Endpunkte höchstens RADWEG_ANSCHLUSS_M auseinander) gelten als ein
+  // Radweg; sonst fiel ein in OSM geteilter Radweg weg, wenn sein knotennahes Stück zu wenige Treffer hatte
+  const gruppe = new Map<number, number>(radwege.map(w => [w.id, w.id]))
+  const wurzel = (id: number): number => { let r = id; while (gruppe.get(r) !== r) r = gruppe.get(r)!; return r }
+  for (let i = 0; i < radwege.length; i++) for (let j = i + 1; j < radwege.length; j++) {
+    const a = radwege[i].linie, b = radwege[j].linie
+    if (a.length < 2 || b.length < 2) continue
+    const enden = [a[0], a[a.length - 1]], endenB = [b[0], b[b.length - 1]]
+    if (enden.some(p => endenB.some(q => dist(p, q) <= RADWEG_ANSCHLUSS_M))) gruppe.set(wurzel(radwege[j].id), wurzel(radwege[i].id))
+  }
   const suche = (seite: 1 | -1, nurZwei: boolean): RadwegLage | null => {
     const rand = seite > 0 ? qsLinks : qsRechts
     const treffer = new Map<number, number[]>(), nahe = new Set<number>(kreuzt)
@@ -161,7 +173,17 @@ export function radwegNeben(ml: P[], qsLinks: number, qsRechts: number, radwege:
         if (ab[i] <= RADWEG_BIS_KNOTEN_M + 1e-9) nahe.add(best.id)
       }
     }
-    const [id, xs] = [...treffer].filter(([wid]) => nahe.has(wid)).sort((a, b) => b[1].length - a[1].length)[0] ?? [0, []]
+    // je Gruppe anschliessender Radwege: alle Treffer, nah, wenn eines ihrer Stücke nah ist; Radweg der Gruppe mit den meisten Treffern
+    const jeGruppe = new Map<number, { xs: number[]; nah: boolean; best: [number, number] }>()
+    for (const [wid, xw] of treffer) {
+      const g = wurzel(wid), e = jeGruppe.get(g) ?? { xs: [], nah: false, best: [wid, 0] }
+      e.xs.push(...xw); e.nah = e.nah || nahe.has(wid)
+      if (xw.length > e.best[1]) e.best = [wid, xw.length]
+      jeGruppe.set(g, e)
+    }
+    for (const wid of nahe) { const g = wurzel(wid), e = jeGruppe.get(g); if (e) e.nah = true }
+    const wahl = [...jeGruppe.values()].filter(e => e.nah).sort((a, b) => b.xs.length - a.xs.length)[0]
+    const id = wahl ? wahl.best[0] : 0, xs = wahl ? wahl.xs : []
     if (xs.length < RADWEG_MIN_TREFFER) return null
     const w = radwege.find(r => r.id === id)!
     const bo = Number.parseFloat((w.tags.width ?? '').replace(',', '.'))
@@ -199,6 +221,14 @@ export function veloVorgabe(t: Record<string, string>, hw: string, vomKnotenWeg:
  *  des Verkehrs zum Knoten wie veloVorgabe. Das wartende Auto steht dann nicht sicher links davon, die Zufahrt zieht ihn nicht ab
  *  (Bildprüfung 15.11.2026, Viktoriarain 6048677147: 6,7 m Fahrbahn mit Kernfahrbahn). Beispiel: { cycleway: 'lane',
  *  'cycleway:lane': 'advisory' } → true; { 'cycleway:right': 'lane' } → false */
+/** Codeprüfung 16.11.2026 (SC9): Velostreifen in Mittellage nach cycleway:lanes (bzw. :forward/:backward in Richtung zum Knoten): der
+ *  Streifen («lane») ist nicht der rechte Fahrstreifen. Teile von links nach rechts in Fahrrichtung */
+export function veloStreifenMitte(t: Record<string, string>, vomKnotenWeg: boolean): boolean {
+  const v = t[`cycleway:lanes:${vomKnotenWeg ? 'backward' : 'forward'}`] ?? t['cycleway:lanes']
+  if (!v) return false
+  const teile = v.split('|').map(x => x.trim())
+  return teile.includes('lane') && teile[teile.length - 1] !== 'lane'
+}
 export function veloStreifenKernfahrbahn(t: Record<string, string>, vomKnotenWeg: boolean): boolean {
   const seite = vomKnotenWeg ? 'left' : 'right'
   return (t[`cycleway:${seite}:lane`] ?? t['cycleway:both:lane'] ?? t['cycleway:lane']) === 'advisory'

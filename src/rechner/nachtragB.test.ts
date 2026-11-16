@@ -283,7 +283,7 @@ describe('S2/S3: Philosophenweg 3339261361, Fahrlinie mit Vortritt von Westen (A
     expect(r.hinweise.some(h => h.includes('Fahrbahnrand'))).toBe(false)               // vorher «Rechter Fahrbahnrand auf 6 m … aus OSM»
   })
   it('S3 nach der Korrektur: Nullpunkt 0,01 m vom Südrand (nach SK1 0,17 m, letzter Commit 0,37 m, vorher 1,12 m), D 2,68 m vom Südrand ' +
-    '(letzter Commit 2,86 m, vorher 3,81 m); Anschlussrichtung 2° neben dem Bord (vorher 13,6°). Offen bleibt: Zufahrtsachse 3,67 m vom rechten Bord der ' +
+    '(letzter Commit 2,86 m, vorher 3,81 m); Anschlussrichtung 2° neben dem Bord (vorher 13,6°). Offen bleibt: Zufahrtsachse 3,74 m vom rechten Bord der ' +
     'Zufahrt (letzter Commit 3,18 m, Sollabstand nach B1 3,34 m) – betrifft den Bord der Zufahrt, nicht die Vortrittsstrasse', () => {
     const e = x().e, a = altFall(), s = soll()
     const zb = armBordVon(x(), x().r.knoten!.vorschlag!)
@@ -328,19 +328,21 @@ describe('Schwarzenburgstrasse 568814986 und Dalmazi 1021708: Kennzahlen neu geg
     expect(v.status('links')).toEqual(['erfuellt', 'erfuellt']); expect(v.status('rechts')).toEqual(['erfuellt', 'erfuellt'])
     expect(richtung(v.x.e, 'links').vorhanden).toBeCloseTo(105, 1)
     // Einmündung am Anfang beider Arme erkannt, ohne Anschlusspunkt A: Verlängerung entlang der Achskrümmung (Nachtrag 6, viele Punkte)
-    for (const [key, s1, n] of [['725155096:3:-1', 18.9, 39], ['135171872:3:-1', 21.24, null]] as const) {
+    // 135171872: seit den Korrekturen am Kartenbaustein (Codeprüfung 16.11.2026) 21,34 statt 21,24 m
+    for (const [key, s1, n] of [['725155096:3:-1', 18.9, 39], ['135171872:3:-1', 21.34, null]] as const) {
       const m = armBordVon(v.x, key).modell
       const e = m.abweichungen.find(a => a.seite === 'links' && a.art === 'einmuendung' && a.s0 < 1)!
       expect([e.von, e.verbunden]).toEqual([null, true]); expect(e.s1).toBeCloseTo(s1, 1)
       if (n !== null) expect(m.fuehrung.links.verbindungen.find(y => dist(y.bis, e.bis!) < 0.01)!.linie.length).toBe(n)
     }
   })
-  it('568814986, Zufahrt 135171872:3:-1: kein Statuswechsel; seit Nachtrag C D 6,20 m verschoben (vor C 3,29 m, vor S8 3,82 m: die ' +
+  it('568814986, Zufahrt 135171872:3:-1: kein Statuswechsel; seit der Codeprüfung 16.11.2026 D 1,54 m verschoben (Nachtrag C 6,20 m, ' +
+    'D 6 m hinter den Haifischzähnen; Bild Bildpruefung/2026-11-16_Korrekturen_Codepruefung; vor C 3,29 m, vor S8 3,82 m: die ' +
     'Kante der Vortrittsstrasse über die Mündung läuft jetzt von Ecke zu Ecke statt über die Inselspitze in der Zufahrt), K links ' +
     '0,26 m, rechts 1,91 m (vorher 4,65 m). 3A greift hier nicht: rechts mündet der Westarm, die durchgehende Strasse biegt nach Süden (linker ' +
     'Bord mehr als 10° neben dem rechten); gerade verlängert läge D 28 m daneben', () => {
     const v = vergleich(568814986, '135171872:3:-1')
-    expect(v.dD).toBeCloseTo(6.2, 1); expect(v.dK('links')).toBeCloseTo(0.26, 1); expect(v.dK('rechts')).toBeCloseTo(1.91, 1)
+    expect(v.dD).toBeCloseTo(1.54, 1); expect(v.dK('links')).toBeCloseTo(0.26, 1); expect(v.dK('rechts')).toBeCloseTo(1.91, 1)
     expect(v.x.e.herleitung?.[0]).not.toMatch(/gerade zum Knoten verlängert/)
     expect(v.status('links')).toEqual(['erfuellt', 'erfuellt']); expect(v.status('rechts')).toEqual(['erfuellt', 'erfuellt'])
   })
