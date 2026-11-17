@@ -7,6 +7,7 @@ import { useUnfaelle } from './kartenbaustein/unfaelleKarte'
 import { EbenenFenster, EbenenZeile, Legende, useFensterLage } from './kartenbaustein/EbenenFenster'
 import { AUSSCHNITT_HINWEIS, HALTESTELLEN_BERN, useBundEbenen, VERKEHRSMODELL_NPVM } from './kartenbaustein/ebenenAusschnitt'
 import { orthofotoBern } from './kartenbaustein/hintergrund'
+import { messWerkzeug } from './kartenbaustein/messwerkzeug'
 import { kartenHover } from './kartenbaustein/hover'
 import { trefferObjekt } from './kartenbaustein/treffer'
 import { avErsatz, LUZERN_NAME } from './daten/ersatzLuzern'
@@ -488,6 +489,8 @@ export default function Karte(props: {
       return div
     }
     standortKnopf.addTo(map)
+    // Messwerkzeug (Kartenbaustein, 17.11.2026): Zwei Punkte, Ab AV-Kante, Ganze Fläche, Linienzug, Flächeninhalt; unter dem Standortknopf
+    messWerkzeug(map)
     const standort = () => {
       if (!window.isSecureContext) { setStandortHinweis({ text: 'Standort nur über eine sichere Verbindung (https) abrufbar.', fehler: true }); return }
       if (!('geolocation' in navigator)) { setStandortHinweis({ text: 'Dieser Browser kann den Standort nicht bestimmen.', fehler: true }); return }
