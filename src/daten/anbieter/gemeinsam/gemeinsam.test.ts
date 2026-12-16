@@ -124,7 +124,7 @@ describe('Gebietsbestimmung ohne AV', () => {
   })
   it('keine historischen Gemeinden übernehmen und Grenztreffer nicht willkürlich auf die erste Gemeinde reduzieren', () => {
     const f = gebietRoh.results[0]
-    expect(gemeindenUmwandeln({ results: [{ ...f, attributes: { ...f.attributes, is_current_jahr: false } }] }, 2026)).toEqual([])
+    expect(gemeindenUmwandeln({ results: [{ ...f, attributes: { ...f.attributes, jahr: 1990 } }] }, 2026)).toEqual([])
     const zwei = gemeindenUmwandeln({ results: [f, { ...f, attributes: { ...f.attributes, gde_nr: 355, kanton: 'BE', gemname: 'Köniz' } }] }, 2026)
     expect(zwei.map(g => g.bfs)).toEqual([261, 355])
   })

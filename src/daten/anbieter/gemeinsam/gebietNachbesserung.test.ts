@@ -10,8 +10,14 @@ it('eingebauter Lader setzt timeInstant in Punkt- und Ausschnittsabfrage',async(
  expect((await ladeGebiet(46.9467,7.4442)).daten.jahr).toBe(2026)
  expect(fetch.mock.calls.map(([u])=>new URL(u).searchParams.get('timeInstant'))).toEqual(['2026','2026'])
 })
-it('fehlender aktueller Treffer führt genau einmal zum Vorjahr; Snapshot und Kosten umfassen beide Versuche',async()=>{
- const fetch=antwort(u=>u.searchParams.get('timeInstant')==='2026'?[feature(2026,false)]:[feature(2025)])
+it('nächster Jahrgang schon publiziert (Dezember 2026, nur 2027 «aktuell»): das laufende Jahr gilt weiter, ohne zweiten Versuch',async()=>{
+ const fetch=antwort(u=>{const j=Number(u.searchParams.get('timeInstant'));return[feature(j,j===2027)]})
+ const r=await ladeGebiet(46.9467,7.4442)
+ expect(r.daten).toMatchObject({jahr:2026,amOrt:[{bfs:351,kanton:'BE',name:'Bern'}],imAusschnitt:[{bfs:351}]})
+ expect(fetch.mock.calls.map(([u])=>new URL(u).searchParams.get('timeInstant'))).toEqual(['2026','2026'])
+})
+it('fehlender Treffer im laufenden Jahr führt genau einmal zum Vorjahr; Snapshot und Kosten umfassen beide Versuche',async()=>{
+ const fetch=antwort(u=>u.searchParams.get('timeInstant')==='2026'?[]:[feature(2025,false)])
  const r=await ladeGebiet(46.9467,7.4442)
  expect(r.daten.jahr).toBe(2025);expect(r.daten.amOrt[0].name).toBe('Bern')
  expect(fetch.mock.calls.map(([u])=>new URL(u).searchParams.get('timeInstant'))).toEqual(['2026','2026','2025','2025'])
